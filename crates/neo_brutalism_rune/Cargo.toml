@@ -1,0 +1,15 @@
+[package]
+name = "neo_brutalism_rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Neo-Brutalism v3.2 native GPU design system library built on anomalyco/rune."
+build = "build.rs"
+
+[dependencies]
+rune = { workspace = true }
+
+[build-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,42 @@
+# Rust / Cargo build outputs
+/target/
+**/target/
+*.pdb
+*.so
+*.dylib
+*.dll
+*.exe
+*.wasm
+*.rs.bk
+
+# Devenv / Nix / direnv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+.direnv/
+result
+result-*
+
+# Hooks / local tooling
+.pre-commit-config.yaml
+.env
+.env.local
+
+# Headless capture / video / trace / temp artifacts
+*.jsonl
+*.mp4
+*.mov
+*.webm
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+snap-*.png
+/scratch/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

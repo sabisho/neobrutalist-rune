@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/neo_brutalism_rune",
+    "apps/kitchen_sink",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.99.1"
+
+[workspace.dependencies]
+# Pinned to anomalyco/rune origin/dev (zero vendored crates, no [patch.crates-io] needed)
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+neo_brutalism_rune = { path = "crates/neo_brutalism_rune" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
