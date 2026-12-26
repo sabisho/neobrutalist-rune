@@ -503,10 +503,7 @@ pub fn date_picker<S: 'static>(
                 .color(c.text_muted),
         );
     }
-    trigger_col = trigger_col.child(with_directional_shadow_gutter(
-        trigger,
-        shadow_gutter_dp(skin, ElevationTier::Tier1),
-    ));
+    trigger_col = trigger_col.child(trigger.w_full());
 
     if !cfg.open || cfg.disabled {
         return (trigger_col, None);
@@ -869,6 +866,7 @@ pub fn date_picker<S: 'static>(
         );
         let esc_cb = on_toggle_open.clone();
         let outside_cb = on_toggle_open;
+        let pg = shadow_gutter_dp(skin, ElevationTier::Tier3);
         let popover = with_directional_shadow_gutter(
             elevated_surface(
                 skin,
@@ -886,7 +884,7 @@ pub fn date_picker<S: 'static>(
                     false
                 }
             }),
-            shadow_gutter_dp(skin, ElevationTier::Tier3),
+            pg,
         )
         .anchored_fit(cfg.key, Side::Bottom, Align::Start, sp.s1)
         .anchored_flip(true)

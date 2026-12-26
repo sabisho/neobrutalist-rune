@@ -44,21 +44,24 @@ pub mod snap;
 pub mod tokens;
 
 pub use app_shell::{
-    AppShellConfig, BOTTOM_BAR_HEIGHT_DP, NavItem, RAIL_WIDTH_DP, SIDEBAR_MAX_WIDTH_DP,
-    SIDEBAR_MIN_WIDTH_DP, SIDEBAR_WIDTH_DP, app_shell, app_shell_full, app_shell_with_scroll,
-    clamp_sidebar_width_dp,
+    AppShellConfig, BOTTOM_BAR_HEIGHT_DP, NavItem, NavItemStyle, RAIL_WIDTH_DP,
+    SIDEBAR_MAX_WIDTH_DP, SIDEBAR_MIN_WIDTH_DP, SIDEBAR_WIDTH_DP, app_shell, app_shell_full,
+    app_shell_with_scroll, clamp_sidebar_width_dp,
 };
 pub use controls::{
     ButtonConfig, ButtonVariant, CardConfig, CheckState, DropdownConfig, DropdownKeyAction,
-    TextInputConfig, apply_focus_ring, apply_inset_focus_ring, button, button_stateful, card,
-    checkbox, dropdown, dropdown_with_highlight, radio, resolve_dropdown_key, slider,
-    slider_ratio_from_x, slider_ratio_from_x_with_thumb, switch, text_input,
+    NumericStepperConfig, SearchInputConfig, TextInputConfig, apply_focus_ring,
+    apply_inset_focus_ring, button, button_stateful, card, checkbox, dropdown,
+    dropdown_with_highlight, numeric_stepper, numeric_stepper_editable, radio,
+    resolve_dropdown_key, search_input, slider, slider_ratio_from_x, slider_ratio_from_x_with_thumb,
+    switch, text_input,
 };
 pub use dashboard::{
     ActivityItem, BarDatum, BarOrientation, BarScale, BarStyle, HeatmapCell, HeatmapStats,
-    SortDir, StatCardConfig, StatCardVariant, TableColumn, activity_heatmap, activity_list,
-    bar_chart, compute_bar_scale, compute_heatmap_stats, data_table, sort_row_indices, sparkline,
-    stat_card, toggle_sort,
+    SortDir, SparklinePolarity, StatCardConfig, StatCardVariant, TableColumn, activity_heatmap,
+    activity_list, bar_chart, compute_bar_scale, compute_heatmap_stats, data_table,
+    sort_row_indices, sparkline, sparkline_colored, sparkline_with_polarity, stat_card,
+    toggle_sort,
 };
 pub use date_picker::{
     CalendarCell, CalendarDate, CalendarViewMode, DatePickerConfig,
@@ -77,7 +80,8 @@ pub use elevation::{
 };
 pub use fonts::{
     BUNDLED_FONTS, DEFAULT_FAMILIES, FONT_BODY, FONT_DISPLAY, FONT_MONO, MONO_DEFAULT_FEATURES,
-    configure_app_fonts, register_fonts,
+    configure_app_fonts, configure_app_fonts_with_fallbacks, register_fonts,
+    register_fonts_with_fallbacks,
 };
 pub use layout::{
     BentoPlacement, BentoSpan, adaptive_grid, adaptive_grid_columns, bento_grid, bento_metrics,
@@ -86,8 +90,9 @@ pub use layout::{
 pub use overlays::{
     CommandItem, PaletteKeyAction, ToastTone, accordion, bottom_sheet, bottom_sheet_with_return,
     command_palette, command_palette_nav, command_palette_nav_with_return, filter_commands,
-    is_alt_shortcut, is_command_palette_shortcut, modal, modal_centered_origin, modal_with_return,
-    overlay_host, resolve_palette_key, tabs, toast, tooltip,
+    is_alt_shortcut, is_command_palette_shortcut, lightbox_with_return, modal,
+    modal_centered_origin, modal_with_return, overlay_host, resolve_palette_key, tabs,
+    tabs_scrollable, toast, toast_with_action, tooltip,
 };
 pub use pagination::{
     PageToken, PaginationConfig, PaginationMode, pagination, pagination_tokens,
@@ -1049,5 +1054,577 @@ mod tests {
         rt.pointer_up(sld_rect[0] + sld_rect[2] - 10.0, cy);
         rt.frame(0.0);
         assert_eq!(rt.state.slider_v, 1.0);
+    }
+
+    #[test]
+    fn app_shell_tactile_nav_unified_header_safe_area_and_scroll_reset() {
+        use rune::{Cx, Env, Runtime, el, text};
+
+        #[derive(Default)]
+        struct S {
+            route: usize,
+            top_bar: bool,
+            reset_scroll: bool,
+            rail: bool,
+            safe_top: f32,
+        }
+
+        fn v(s: &S, _cx: &mut Cx<S>) -> rune::El {
+            let skin = NeoBrutalismTheme::preset_for_mode(ThemeMode::Light);
+            let mut ctx = ThemeContext::desktop_default(ThemeMode::Light);
+            ctx.safe_area.top = s.safe_top;
+            let items = [
+                NavItem::new("nav-0", "My List", "L", s.route == 0),
+                NavItem::new("nav-1", "Browse", "B", s.route == 1),
+            ];
+            let chor = if s.rail {
+                NavChoreography::new(Breakpoint::Medium)
+            } else {
+                NavChoreography::new(Breakpoint::Expanded)
+            };
+            let mut cfg = AppShellConfig::new(&items, chor)
+                .title("ANIMO")
+                .route_key(if s.route == 0 { "r0" } else { "r1" })
+                .nav_item_style(NavItemStyle::Tactile)
+                .header_height_dp(60.0)
+                .reset_scroll_on_mount(s.reset_scroll);
+            if s.top_bar {
+                cfg = cfg.top_bar(el().key("tb").w_full().h(60.0 + s.safe_top));
+            }
+            app_shell(skin, ctx, cfg, text("body"), |st: &mut S, i, _| st.route = i)
+        }
+
+        let mut rt = Runtime::new(
+            S {
+                route: 0,
+                top_bar: true,
+                reset_scroll: false,
+                rail: false,
+                safe_top: 24.0,
+            },
+            v,
+            (1280.0, 800.0),
+            Env::default(),
+        );
+        rt.frame(0.0);
+
+        let brand = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("nav-brand"))
+            .expect("nav-brand rect")
+            .rect;
+        let tb = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("tb"))
+            .expect("top bar rect")
+            .rect;
+        assert!((brand[3] - tb[3]).abs() < 0.5, "brand h={} tb h={}", brand[3], tb[3]);
+
+        // With top_bar set, keyed content starts right below top_bar (no double safe_area.top).
+        let r0_with_tb = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("r0"))
+            .expect("r0 rect")
+            .rect;
+        assert!((r0_with_tb[1] - tb[3]).abs() < 0.5, "r0 y={} tb h={}", r0_with_tb[1], tb[3]);
+
+        // Clicking tactile nav item switches route cleanly.
+        let (nx, ny) = rt.find("nav-1").expect("nav-1");
+        rt.pointer_down(nx, ny);
+        rt.pointer_up(nx, ny);
+        rt.frame(0.0);
+        assert_eq!(rt.state.route, 1);
+
+        // Rail mode also renders nav-rail-brand matching unified header height.
+        let mut rt_rail = Runtime::new(
+            S {
+                route: 0,
+                top_bar: true,
+                reset_scroll: false,
+                rail: true,
+                safe_top: 24.0,
+            },
+            v,
+            (768.0, 1024.0),
+            Env::default(),
+        );
+        rt_rail.frame(0.0);
+        let rail_brand = rt_rail
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("nav-rail-brand"))
+            .expect("nav-rail-brand rect")
+            .rect;
+        let rail_tb = rt_rail
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("tb"))
+            .expect("rail tb rect")
+            .rect;
+        assert!((rail_brand[3] - rail_tb[3]).abs() < 0.5, "rail_brand h={} tb h={}", rail_brand[3], rail_tb[3]);
+
+        // Without top_bar, keyed content retains safe_area.top clearance.
+        let mut rt_no_tb = Runtime::new(
+            S {
+                route: 0,
+                top_bar: false,
+                reset_scroll: true,
+                rail: false,
+                safe_top: 24.0,
+            },
+            v,
+            (1280.0, 800.0),
+            Env::default(),
+        );
+        rt_no_tb.frame(0.0);
+        let r0_no_tb = rt_no_tb
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("r0"))
+            .expect("r0 no-tb rect")
+            .rect;
+        assert!((r0_no_tb[1] - 0.0).abs() < 0.5, "r0 no-tb y={}", r0_no_tb[1]);
+        assert!(r0_no_tb[3] > 24.0, "r0 no-tb should include top safe-area padding");
+    }
+
+    #[test]
+    fn bar_scale_nice_integer_ticks_and_edge_guards() {
+        let small = [
+            BarDatum { label: "60", value: 1.0, style: BarStyle::Standard },
+            BarDatum { label: "80", value: 4.0, style: BarStyle::Standard },
+            BarDatum { label: "90", value: 5.0, style: BarStyle::Highlight },
+        ];
+        let s_small = compute_bar_scale(&small, None);
+        assert_eq!(s_small.ticks, [0.0, 2.0, 4.0, 6.0]);
+        assert_eq!(s_small.max_value, 6.0);
+
+        let large = [BarDatum { label: "All", value: 1234.0, style: BarStyle::Highlight }];
+        let s_large = compute_bar_scale(&large, None);
+        assert_eq!(s_large.ticks, [0.0, 500.0, 1000.0, 1500.0]);
+        assert_eq!(s_large.max_value, 1500.0);
+
+        let step = s_large.ticks[1] - s_large.ticks[0];
+        for w in s_large.ticks.windows(2) {
+            assert!((w[1] - w[0] - step).abs() < 1e-4);
+            assert!(w[1] > w[0]);
+        }
+
+        let bad = [
+            BarDatum { label: "NaN", value: f32::NAN, style: BarStyle::Standard },
+            BarDatum { label: "Neg", value: -5.0, style: BarStyle::Standard },
+        ];
+        assert_eq!(compute_bar_scale(&bad, None).max_value, 1.0);
+        assert_eq!(compute_bar_scale(&[], None).max_value, 1.0);
+    }
+
+    #[test]
+    fn nav_choreography_snap_to_resets_stalled_transition() {
+        let mut chor = NavChoreography::new(Breakpoint::Expanded);
+        chor.set_breakpoint(Breakpoint::Compact, false);
+        assert_eq!(chor.phase, NavTransitionPhase::Exiting);
+        assert_eq!(chor.visible_surface(), NavSurface::Sidebar);
+
+        chor.snap_to(Breakpoint::Medium);
+        assert_eq!(chor.visible_surface(), NavSurface::Rail);
+        assert_eq!(chor.target, NavSurface::Rail);
+        assert_eq!(chor.phase, NavTransitionPhase::Stable);
+        assert!(!chor.is_animating());
+        assert_eq!(chor.visibility_factor(), 1.0);
+    }
+
+    #[test]
+    fn configure_app_fonts_with_fallbacks_appends_extra_slices() {
+        use rune::{AppSpec, Cx, el};
+        fn view(_: &(), _: &mut Cx<()>) -> rune::El {
+            el()
+        }
+        static EXTRA: &[u8] = b"FAKEFONT";
+        let spec_default = configure_app_fonts(AppSpec::new("T", (800.0, 600.0), || (), view));
+        assert_eq!(spec_default.fonts.len(), BUNDLED_FONTS.len());
+        assert_eq!(spec_default.families, DEFAULT_FAMILIES);
+
+        let spec_empty =
+            configure_app_fonts_with_fallbacks(AppSpec::new("T", (800.0, 600.0), || (), view), &[]);
+        assert_eq!(spec_empty.fonts.len(), BUNDLED_FONTS.len());
+
+        let spec_extra = configure_app_fonts_with_fallbacks(
+            AppSpec::new("T", (800.0, 600.0), || (), view),
+            &[EXTRA],
+        );
+        assert_eq!(spec_extra.fonts.len(), BUNDLED_FONTS.len() + 1);
+        assert_eq!(spec_extra.fonts.last().copied(), Some(EXTRA));
+        assert_eq!(spec_extra.families, DEFAULT_FAMILIES);
+    }
+
+    #[test]
+    fn rail_scrolls_six_tactile_items_on_short_landscape_viewport() {
+        use rune::{Cx, Env, Runtime, text};
+        struct S {
+            route: usize,
+        }
+        fn v(s: &S, _cx: &mut Cx<S>) -> rune::El {
+            let skin = NeoBrutalismTheme::preset_for_mode(ThemeMode::Light);
+            let ctx = ThemeContext::desktop_default(ThemeMode::Light);
+            let items = [
+                NavItem::new("rail-0", "Home", "H", s.route == 0),
+                NavItem::new("rail-1", "List", "L", s.route == 1),
+                NavItem::new("rail-2", "Browse", "B", s.route == 2),
+                NavItem::new("rail-3", "Stats", "S", s.route == 3),
+                NavItem::new("rail-4", "Sync", "Y", s.route == 4),
+                NavItem::new("rail-5", "Settings", "G", s.route == 5),
+            ];
+            let chor = NavChoreography::new(Breakpoint::Medium);
+            let cfg = AppShellConfig::new(&items, chor)
+                .title("ANIMO")
+                .route_key("r")
+                .nav_item_style(NavItemStyle::Tactile)
+                .header_height_dp(52.0);
+            app_shell(skin, ctx, cfg, text("body"), |st: &mut S, i, _| st.route = i)
+        }
+        let mut rt = Runtime::new(S { route: 0 }, v, (844.0, 390.0), Env::default());
+        rt.frame(0.0);
+        let elems = rt.elements();
+        let rail = elems.iter().find(|e| e.key.as_deref() == Some("nav-rail")).expect("nav-rail");
+        let scroll = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some("nav-rail-scroll"))
+            .expect("nav-rail-scroll");
+        assert!(rail.rect[3] <= 390.5, "rail height {} exceeds 390", rail.rect[3]);
+        assert!(scroll.rect[1] + scroll.rect[3] <= 390.5, "scroll container exceeds viewport");
+        for i in 0..6 {
+            let k = format!("rail-{i}");
+            assert!(
+                elems.iter().any(|e| e.key.as_deref() == Some(k.as_str())),
+                "missing {k}"
+            );
+        }
+    }
+
+    #[test]
+    fn unified_shadow_gutters_align_bento_card_and_inline_controls() {
+        use rune::{Cx, Env, Runtime, TextEdit, col, el, row, text};
+        #[derive(Default)]
+        struct S {
+            query: TextEdit,
+        }
+        fn v(s: &S, _cx: &mut Cx<S>) -> rune::El {
+            let skin = NeoBrutalismTheme::preset_for_mode(ThemeMode::Dark);
+            let ctx = ThemeContext::desktop_default(ThemeMode::Dark);
+            col()
+                .w_full()
+                .gap(16.0)
+                .child(el().key("bento-wrap").w_full().child(bento_grid(
+                    skin,
+                    Breakpoint::Expanded,
+                    vec![(
+                        BentoSpan::Full,
+                        el().key("bento-card").w_full().child(card(
+                            skin,
+                            ctx,
+                            CardConfig::default_card(skin),
+                            text("Bento"),
+                        )),
+                    )],
+                )))
+                .child(el().key("solo-card").w_full().child(card(
+                    skin,
+                    ctx,
+                    CardConfig::default_card(skin),
+                    text("Solo"),
+                )))
+                .child(
+                    row()
+                        .key("ctrl-row")
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(el().key("ti-wrap").grow(1.0).min_w(0.0).child(text_input(
+                            skin,
+                            ctx,
+                            TextInputConfig::new("ti", "Search..."),
+                            &s.query,
+                            |st: &mut S| &mut st.query,
+                        )))
+                        .child(button(
+                            skin,
+                            ctx,
+                            ButtonConfig::new("btn-clear", "×").variant(ButtonVariant::Icon),
+                            |_: &mut S, _| {},
+                        ))
+                        .child(dropdown(
+                            skin,
+                            ctx,
+                            DropdownConfig::new("dd", &["A", "B"], 0, false),
+                            |_: &mut S, _| {},
+                            |_: &mut S, _, _| {},
+                        )),
+                )
+        }
+        let mut rt = Runtime::new(S::default(), v, (1280.0, 800.0), Env::default());
+        rt.frame(0.0);
+        let elems = rt.elements();
+        let rect_of = |k: &str| {
+            elems
+                .iter()
+                .find(|e| e.key.as_deref() == Some(k))
+                .unwrap_or_else(|| panic!("missing {k}"))
+                .rect
+        };
+        let bc = rect_of("bento-card");
+        let sc = rect_of("solo-card");
+        assert!(
+            ((bc[0] + bc[2]) - (sc[0] + sc[2])).abs() < 0.5,
+            "bento right={} solo right={}",
+            bc[0] + bc[2],
+            sc[0] + sc[2]
+        );
+        let ti = rect_of("ti");
+        let btn = rect_of("btn-clear");
+        let dd = rect_of("dd");
+        // Verify top and bottom edges of text_input, button, and dropdown match identically.
+        assert!((ti[1] - btn[1]).abs() < 0.5, "ti={ti:?} btn={btn:?}");
+        assert!((ti[1] - dd[1]).abs() < 0.5, "ti={ti:?} dd={dd:?}");
+        assert!(
+            ((ti[1] + ti[3]) - (btn[1] + btn[3])).abs() < 0.5,
+            "ti={ti:?} btn={btn:?} dd={dd:?}"
+        );
+        assert!(
+            ((ti[1] + ti[3]) - (dd[1] + dd[3])).abs() < 0.5,
+            "ti={ti:?} btn={btn:?} dd={dd:?}"
+        );
+    }
+
+    #[test]
+    fn v11_widgets_media_frame_controls_charts_overlays_and_promoted_components() {
+        use rune::{Cx, Env, Pixels, Runtime, SurfaceFit, TextEdit, col, el, text};
+        #[derive(Default)]
+        struct S {
+            query: TextEdit,
+            step_edit: TextEdit,
+            step_val: i32,
+            on: bool,
+            bar_idx: Option<usize>,
+            hm_idx: Option<usize>,
+            tab: usize,
+        }
+        fn v(s: &S, _cx: &mut Cx<S>) -> rune::El {
+            let skin = NeoBrutalismTheme::preset_for_mode(ThemeMode::Dark);
+            let ctx = ThemeContext::desktop_default(ThemeMode::Dark);
+            let bars = [
+                BarDatum { label: "60", value: 1.0, style: BarStyle::Standard },
+                BarDatum { label: "90", value: 5.0, style: BarStyle::Highlight },
+            ];
+            let cells = [
+                HeatmapCell { date_label: "D1", count: 2, level: 2 },
+                HeatmapCell { date_label: "D2", count: 0, level: 0 },
+            ];
+            let px = Pixels::from_rgba(4, 4, vec![255u8; 4 * 4 * 4]);
+            let body = col()
+                .w_full()
+                .gap(12.0)
+                .child(el().key("mf-solid").child(media_frame(
+                    skin,
+                    ctx,
+                    64.0,
+                    64.0,
+                    el().w_full().h_full().fill(skin.colors().accent_primary),
+                )))
+                .child(el().key("mf-raster").child(media_frame(
+                    skin,
+                    ctx,
+                    64.0,
+                    64.0,
+                    el().w_full().h_full().pixels_fit(&px, SurfaceFit::Fill),
+                )))
+                .child(switch(skin, ctx, "sw-on", "Active", s.on, false, |st: &mut S, _| {
+                    st.on = !st.on;
+                }))
+                .child(button(
+                    skin,
+                    ctx,
+                    ButtonConfig::new("fw-btn", "Full Width").full_width(true),
+                    |_: &mut S, _| {},
+                ))
+                .child(sparkline_with_polarity(
+                    skin,
+                    ctx,
+                    &[1.0, 4.0, 2.0, 5.0],
+                    120.0,
+                    32.0,
+                    SparklinePolarity::OnAccent,
+                ))
+                .child(bar_chart(
+                    skin,
+                    ctx,
+                    "bc",
+                    &bars,
+                    120.0,
+                    BarOrientation::Vertical,
+                    s.bar_idx,
+                    |st: &mut S, i, _| st.bar_idx = i,
+                ))
+                .child(activity_heatmap(
+                    skin,
+                    ctx,
+                    "hm",
+                    &cells,
+                    &["Dec"],
+                    s.hm_idx,
+                    Breakpoint::Medium,
+                    |st: &mut S, i, _| st.hm_idx = i,
+                ))
+                .child(tabs_scrollable(
+                    skin,
+                    ctx,
+                    "ts",
+                    &["WATCHING", "PLANNING", "COMPLETED", "DROPPED", "REWATCHING"],
+                    s.tab,
+                    |st: &mut S, i, _| st.tab = i,
+                ))
+                .child(search_input(
+                    skin,
+                    ctx,
+                    SearchInputConfig::new("si", "si-clear", "Search...", !s.query.text.is_empty()),
+                    &s.query,
+                    |st: &mut S| &mut st.query,
+                    |st: &mut S, _| st.query.text.clear(),
+                ))
+                .child(numeric_stepper(
+                    skin,
+                    ctx,
+                    NumericStepperConfig::new("ns", s.step_val, Some(12), "EP"),
+                    |st: &mut S, _| st.step_val = (st.step_val - 1).max(0),
+                    |st: &mut S, _| st.step_val = (st.step_val + 1).min(12),
+                ))
+                .child(numeric_stepper_editable(
+                    skin,
+                    ctx,
+                    NumericStepperConfig::new("nse", s.step_val, Some(12), "EP"),
+                    &s.step_edit,
+                    |st: &mut S| &mut st.step_edit,
+                    |st: &mut S, _| st.step_val = (st.step_val - 1).max(0),
+                    |st: &mut S, _| st.step_val = (st.step_val + 1).min(12),
+                ))
+                .child(toast_with_action(
+                    skin,
+                    ctx,
+                    "toast-act",
+                    "Saved",
+                    "Entry updated with a long wrapping message to test strip stretch.",
+                    ToastTone::Success,
+                    Some(button(
+                        skin,
+                        ctx,
+                        ButtonConfig::new("undo-btn", "Undo").variant(ButtonVariant::Secondary),
+                        |_: &mut S, _| {},
+                    )),
+                    |_: &mut S, _| {},
+                ));
+            overlay_host(body, Vec::new())
+        }
+        let mut rt = Runtime::new(
+            S {
+                step_val: 7,
+                on: true,
+                ..S::default()
+            },
+            v,
+            (768.0, 1024.0),
+            Env::default(),
+        );
+        rt.frame(0.0);
+        let elems = rt.elements();
+        // Verify full-width button stretches across 768dp viewport.
+        let fw = elems.iter().find(|e| e.key.as_deref() == Some("fw-btn")).expect("fw-btn").rect;
+        assert!(fw[2] > 700.0, "expected full-width button, got w={}", fw[2]);
+
+        // Verify heatmap weekday column is outside horizontal scroll viewport.
+        let wd = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some("hm-weekdays"))
+            .expect("hm-weekdays")
+            .rect;
+        let vp = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some("hm-viewport"))
+            .expect("hm-viewport")
+            .rect;
+        assert!(vp[0] >= wd[0] + wd[2] - 0.5, "vp x={} wd right={}", vp[0], wd[0] + wd[2]);
+
+        // Verify toast action, tabs scroll cue, search_input, numeric_stepper, bar & hm buttons.
+        for k in [
+            "mf-solid",
+            "mf-raster",
+            "sw-on",
+            "bc-bar-0",
+            "bc-bar-1",
+            "hm-c-0",
+            "ts-scroll-cue",
+            "si",
+            "si-clear",
+            "ns-dec",
+            "ns-inc",
+            "nse-input",
+            "toast-act-action",
+            "undo-btn",
+        ] {
+            assert!(elems.iter().any(|e| e.key.as_deref() == Some(k)), "missing {k}");
+        }
+
+        // Pressing bar button toggles tooltip datum index.
+        let (bx, by) = rt.find("bc-bar-1").expect("bc-bar-1");
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.0);
+        assert_eq!(rt.state.bar_idx, Some(1));
+
+        // Pressing heatmap cell toggles tooltip datum index.
+        let (hx, hy) = rt.find("hm-c-0").expect("hm-c-0");
+        rt.pointer_down(hx, hy);
+        rt.pointer_up(hx, hy);
+        rt.frame(0.0);
+        assert_eq!(rt.state.hm_idx, Some(0));
+
+        // Verify lightbox safe vertical margins and close dismissal in its own Runtime.
+        struct LbState {
+            open: bool,
+        }
+        fn lb_view(s: &LbState, _cx: &mut Cx<LbState>) -> rune::El {
+            let skin = NeoBrutalismTheme::preset_for_mode(ThemeMode::Dark);
+            let ctx = ThemeContext::desktop_default(ThemeMode::Dark);
+            let base = el().key("lb-launcher").size(40.0, 40.0);
+            let overlays = if s.open {
+                vec![lightbox_with_return(
+                    skin,
+                    ctx,
+                    "lb",
+                    el().size(400.0, 900.0).fill(skin.colors().accent_primary),
+                    Some("lb-launcher"),
+                    |st: &mut LbState, _| st.open = false,
+                )]
+            } else {
+                Vec::new()
+            };
+            overlay_host(base, overlays)
+        }
+        let mut lb_rt = Runtime::new(LbState { open: true }, lb_view, (768.0, 800.0), Env::default());
+        lb_rt.frame(0.0);
+        let lb_elems = lb_rt.elements();
+        assert!(lb_elems.iter().any(|e| e.key.as_deref() == Some("lb")));
+        let lb_close = lb_elems
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("lb-close"))
+            .expect("lb-close")
+            .rect;
+        assert!(lb_close[1] >= 24.0 - 0.5, "lightbox top margin violated: y={}", lb_close[1]);
+        let (lx, ly) = lb_rt.find("lb-close").expect("lb-close hit");
+        lb_rt.pointer_down(lx, ly);
+        lb_rt.pointer_up(lx, ly);
+        lb_rt.frame(0.0);
+        assert!(!lb_rt.state.open, "lightbox should close on close button press");
+        let _ = text("");
     }
 }

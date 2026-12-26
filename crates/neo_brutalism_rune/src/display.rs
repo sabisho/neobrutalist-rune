@@ -10,10 +10,7 @@ use crate::controls::{ButtonConfig, ButtonVariant, button};
 use crate::elevation::{ElevationTier, ShadowPolarity, elevated_surface, resolve_shadow};
 use crate::shaders::{HATCH_ALPHA_PROGRESS, HATCH_ALPHA_SEGMENT, hatch_layer};
 use crate::skin::{Skin, ThemeContext};
-use crate::snap::{
-    apply_inset_border, apply_inset_border_sides, shadow_gutter_dp, snap_dp,
-    with_directional_shadow_gutter,
-};
+use crate::snap::{apply_inset_border, apply_inset_border_sides, snap_dp};
 
 // ============================================================================
 // #16 Badge (including Trend Delta ▲ / ▼)
@@ -194,16 +191,14 @@ pub fn progress_bar_solid(
         );
     }
     track = apply_inset_border(track, b.strong, c.border_strong, ctx.scale_factor);
-    let elevated = with_directional_shadow_gutter(
-        elevated_surface(
-            skin,
-            ElevationTier::Tier1,
-            ShadowPolarity::Neutral,
-            ctx.scale_factor,
-            track,
-        ),
-        shadow_gutter_dp(skin, ElevationTier::Tier1),
-    );
+    let elevated = elevated_surface(
+        skin,
+        ElevationTier::Tier1,
+        ShadowPolarity::Neutral,
+        ctx.scale_factor,
+        track,
+    )
+    .w_full();
 
     if title.is_some() || (value_label.is_some() && height_dp < skin.dashboard().progress_height_lg)
     {
@@ -308,16 +303,14 @@ pub fn stacked_progress_bar(
         bar_row = bar_row.child(piece);
     }
     bar_row = apply_inset_border(bar_row, b.strong, c.border_strong, ctx.scale_factor);
-    let bar = with_directional_shadow_gutter(
-        elevated_surface(
-            skin,
-            ElevationTier::Tier1,
-            ShadowPolarity::Neutral,
-            ctx.scale_factor,
-            bar_row,
-        ),
-        shadow_gutter_dp(skin, ElevationTier::Tier1),
-    );
+    let bar = elevated_surface(
+        skin,
+        ElevationTier::Tier1,
+        ShadowPolarity::Neutral,
+        ctx.scale_factor,
+        bar_row,
+    )
+    .w_full();
 
     if !show_legend {
         return bar;
@@ -357,6 +350,9 @@ pub fn stacked_progress_bar(
 // ============================================================================
 
 /// `#21 MediaFrame` — Bordered `0dp`-radius image/poster container (`Tier 2` shadow).
+///
+/// Paints its snapped `b.strong` frame as an `.inert()` overlay **above** `child` so both
+/// solid-fill fallbacks and raster `pixels_fit(...)` images retain an intact 4-sided border.
 pub fn media_frame(
     skin: &dyn Skin,
     ctx: ThemeContext,
@@ -366,24 +362,26 @@ pub fn media_frame(
 ) -> El {
     let c = skin.colors();
     let b = skin.border_widths();
-    let face = apply_inset_border(
-        el().size(width_dp, height_dp)
-            .center()
-            .fill(c.surface_subtle)
-            .child(child),
+    let border_overlay = apply_inset_border(
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert(),
         b.strong,
         c.border_strong,
         ctx.scale_factor,
     );
-    with_directional_shadow_gutter(
-        elevated_surface(
-            skin,
-            ElevationTier::Tier2,
-            ShadowPolarity::Neutral,
-            ctx.scale_factor,
-            face,
-        ),
-        shadow_gutter_dp(skin, ElevationTier::Tier2),
+    let face = el()
+        .size(width_dp, height_dp)
+        .center()
+        .clip_x()
+        .clip_y()
+        .fill(c.surface_subtle)
+        .child(child)
+        .child(border_overlay);
+    elevated_surface(
+        skin,
+        ElevationTier::Tier2,
+        ShadowPolarity::Neutral,
+        ctx.scale_factor,
+        face,
     )
 }
 
@@ -682,14 +680,12 @@ pub fn empty_state<S: 'static>(
         ctx.scale_factor,
     );
 
-    with_directional_shadow_gutter(
-        elevated_surface(
-            skin,
-            ElevationTier::Tier2,
-            ShadowPolarity::Neutral,
-            ctx.scale_factor,
-            panel,
-        ),
-        shadow_gutter_dp(skin, ElevationTier::Tier2),
+    elevated_surface(
+        skin,
+        ElevationTier::Tier2,
+        ShadowPolarity::Neutral,
+        ctx.scale_factor,
+        panel,
     )
+    .w_full()
 }

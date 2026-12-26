@@ -199,6 +199,7 @@ pub fn modal_with_return<S: 'static>(
         ctx.scale_factor,
     );
     panel = panel.child(panel_border);
+    let g = shadow_gutter_dp(skin, ElevationTier::Tier4);
     let dialog = with_directional_shadow_gutter(
         elevated_surface(
             skin,
@@ -207,7 +208,7 @@ pub fn modal_with_return<S: 'static>(
             ctx.scale_factor,
             panel,
         ),
-        shadow_gutter_dp(skin, ElevationTier::Tier4),
+        g,
     );
 
     let mut root = col()
@@ -216,6 +217,113 @@ pub fn modal_with_return<S: 'static>(
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
+        .center()
+        .instant_changes()
+        .instant_entrances()
+        .modal_trap()
+        .a11y_modal()
+        .on_escape(close_esc)
+        .child(
+            el().key(format!("{key}-scrim"))
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .on_press(close_scrim)
+                .child(modal_scrim_layer(skin)),
+        )
+        .child(dialog);
+    if let Some(ret) = focus_return_key {
+        root = root.focus_return(ret);
+    }
+    root
+}
+
+/// `#12 Lightbox` — Full-bleed (`padding: 0`, non-scrolling) media/poster modal preserving
+/// `>= 24dp` safe vertical margin (including `Tier 4` shadow gutter), `modal_trap()`,
+/// `a11y_modal()`, instant mount/unmount transitions, `Escape` dismissal, and `focus_return()`.
+pub fn lightbox_with_return<S: 'static>(
+    skin: &dyn Skin,
+    ctx: ThemeContext,
+    key: &'static str,
+    media: El,
+    focus_return_key: Option<&'static str>,
+    on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
+) -> El {
+    let c = skin.colors();
+    let b = skin.border_widths();
+    let g = shadow_gutter_dp(skin, ElevationTier::Tier4);
+    let safe_margin_v = 24.0_f32;
+    let safe_margin_h = 24.0_f32;
+    let max_w = (ctx.viewport_size.0 - safe_margin_h * 2.0 - g).max(160.0);
+    let max_h = (ctx.viewport_size.1 - safe_margin_v * 2.0 - g).max(160.0);
+    let close_scrim = on_close.clone();
+    let close_btn = on_close.clone();
+    let close_esc = on_close;
+
+    let close_el = apply_inset_focus_ring(
+        el().key(format!("{key}-close"))
+            .role("button")
+            .label("Close lightbox")
+            .press_group()
+            .focusable(true)
+            .press_on_return()
+            .pin(None, Some(8.0), None, Some(8.0))
+            .min_w(ctx.min_hit_target_dp().max(32.0))
+            .min_h(ctx.min_hit_target_dp().max(32.0))
+            .center()
+            .cursor(Cursor::Pointer)
+            .on_press(close_btn)
+            .child(apply_inset_border(
+                el().group_press()
+                    .press_offset(1.5, 1.5)
+                    .size(32.0, 32.0)
+                    .center()
+                    .fill(c.surface_card)
+                    .hover(tonal_hover_surface(skin))
+                    .child(chrome_close_icon(c.text_primary, ctx.scale_factor)),
+                b.standard,
+                c.border_strong,
+                ctx.scale_factor,
+            )),
+        skin,
+        ctx.scale_factor,
+    );
+
+    let panel_border = apply_inset_border(
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert(),
+        b.strong,
+        c.border_strong,
+        ctx.scale_factor,
+    );
+    let panel = el()
+        .max_w(max_w)
+        .max_h(max_h)
+        .clip_x()
+        .clip_y()
+        .fill(c.surface_card)
+        .child(media)
+        .child(close_el)
+        .child(panel_border);
+
+    let dialog = with_directional_shadow_gutter(
+        elevated_surface(
+            skin,
+            ElevationTier::Tier4,
+            ShadowPolarity::Neutral,
+            ctx.scale_factor,
+            panel,
+        ),
+        g,
+    );
+
+    let mut root = col()
+        .key(key)
+        .role("dialog")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .py(safe_margin_v)
+        .px(safe_margin_h)
         .center()
         .instant_changes()
         .instant_entrances()
@@ -737,6 +845,7 @@ pub fn command_palette_nav_with_return<S: 'static>(
         .child(list_viewport)
         .child(panel_border);
 
+    let g = shadow_gutter_dp(skin, ElevationTier::Tier4);
     let dialog = with_directional_shadow_gutter(
         elevated_surface(
             skin,
@@ -745,7 +854,7 @@ pub fn command_palette_nav_with_return<S: 'static>(
             ctx.scale_factor,
             panel,
         ),
-        shadow_gutter_dp(skin, ElevationTier::Tier4),
+        g,
     );
 
     let mut root = el()
@@ -836,6 +945,22 @@ pub fn toast<S: 'static>(
     tone: ToastTone,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    toast_with_action(skin, ctx, key, title, message, tone, None, on_dismiss)
+}
+
+/// `#15 Toast` with an optional inline action slot (e.g., `Undo`, `Retry`) rendered inside the
+/// bordered toast card before the dismiss `×` button.
+#[allow(clippy::too_many_arguments)]
+pub fn toast_with_action<S: 'static>(
+    skin: &dyn Skin,
+    ctx: ThemeContext,
+    key: &'static str,
+    title: &str,
+    message: &str,
+    tone: ToastTone,
+    action: Option<El>,
+    on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let c = skin.colors();
     let t = skin.typography();
     let b = skin.border_widths();
@@ -848,56 +973,64 @@ pub fn toast<S: 'static>(
     };
 
     let gutter = shadow_gutter_dp(skin, ElevationTier::Tier4);
-    let max_toast_w = (ctx.viewport_size.0 - sp.s4 * 2.0 - gutter).clamp(200.0, 420.0);
+    let max_toast_w = (ctx.viewport_size.0 - sp.s4 * 2.0 - gutter).clamp(200.0, 460.0);
     let min_toast_w = 280.0_f32.min(max_toast_w);
-    let face = apply_inset_border(
-        row()
-            .min_w(min_toast_w)
-            .max_w(max_toast_w)
-            .fill(c.surface_card)
-            .child(el().w(8.0).h_full().fill(strip_color))
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .px(sp.s3)
-                    .py(sp.s3)
-                    .gap(2.0)
-                    .child(
-                        text(t.label_sm.format_text(title))
-                            .wrap()
-                            .font(t.label_sm.to_text_style())
-                            .color(c.text_primary),
-                    )
-                    .child(
-                        text(message)
-                            .wrap()
-                            .font(t.body_sm.to_text_style())
-                            .color(c.text_muted),
-                    ),
-            )
-            .child(apply_inset_focus_ring(
-                el().key(format!("{key}-dismiss"))
-                    .role("button")
-                    .label("Dismiss notification")
-                    .focusable(true)
-                    .press_on_return()
-                    .size(
-                        ctx.min_hit_target_dp().max(36.0),
-                        ctx.min_hit_target_dp().max(36.0),
-                    )
-                    .center()
-                    .cursor(Cursor::Pointer)
-                    .hover(tonal_hover_surface(skin))
-                    .on_press(on_dismiss)
-                    .child(chrome_close_icon(c.text_primary, ctx.scale_factor)),
-                skin,
-                ctx.scale_factor,
-            )),
-        b.strong,
-        c.border_strong,
-        ctx.scale_factor,
+    let mut face_row = row()
+        .min_w(min_toast_w)
+        .max_w(max_toast_w)
+        .items_stretch()
+        .fill(c.surface_card)
+        .child(el().w(8.0).fill(strip_color))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .px(sp.s3)
+                .py(sp.s3)
+                .gap(2.0)
+                .justify_center()
+                .child(
+                    text(t.label_sm.format_text(title))
+                        .wrap()
+                        .font(t.label_sm.to_text_style())
+                        .color(c.text_primary),
+                )
+                .child(
+                    text(message)
+                        .wrap()
+                        .font(t.body_sm.to_text_style())
+                        .color(c.text_muted),
+                ),
+        );
+    if let Some(act) = action {
+        face_row = face_row.child(
+            row()
+                .key(format!("{key}-action"))
+                .pr(sp.s2)
+                .py(sp.s2)
+                .center_y()
+                .child(act),
+        );
+    }
+    let dismiss_sz = ctx.min_hit_target_dp().max(36.0);
+    face_row = face_row.child(
+        el().center_y().child(apply_inset_focus_ring(
+            el().key(format!("{key}-dismiss"))
+                .role("button")
+                .label("Dismiss notification")
+                .focusable(true)
+                .press_on_return()
+                .size(dismiss_sz, dismiss_sz)
+                .center()
+                .cursor(Cursor::Pointer)
+                .hover(tonal_hover_surface(skin))
+                .on_press(on_dismiss)
+                .child(chrome_close_icon(c.text_primary, ctx.scale_factor)),
+            skin,
+            ctx.scale_factor,
+        )),
     );
+    let face = apply_inset_border(face_row, b.strong, c.border_strong, ctx.scale_factor);
 
     with_directional_shadow_gutter(
         elevated_surface(
@@ -907,7 +1040,7 @@ pub fn toast<S: 'static>(
             ctx.scale_factor,
             face,
         ),
-        shadow_gutter_dp(skin, ElevationTier::Tier4),
+        gutter,
     )
 }
 
@@ -1008,6 +1141,62 @@ pub fn tabs<S: 'static>(
     strip
 }
 
+/// `#18 Tabs` wrapped in a horizontal scroll viewport with a crisp non-gradient overflow edge
+/// border and right scroll cue (`›`) so narrow viewports scroll cleanly instead of slicing tab
+/// labels mid-letter.
+pub fn tabs_scrollable<S: 'static>(
+    skin: &dyn Skin,
+    ctx: ThemeContext,
+    key: &'static str,
+    labels: &[&str],
+    active: usize,
+    on_select: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    let c = skin.colors();
+    let b = skin.border_widths();
+    let t = skin.typography();
+    let scroll_key = format!("{key}-scroll");
+    let min_h = ctx.min_hit_target_dp().max(36.0);
+    let inner = tabs(skin, ctx, key, labels, active, on_select);
+    let viewport = el()
+        .key(scroll_key.clone())
+        .grow(1.0)
+        .min_w(0.0)
+        .scroll_x()
+        .child(inner);
+    let scroll_cue = apply_inset_border_sides(
+        el().key(format!("{key}-scroll-cue"))
+            .role("button")
+            .label("Scroll tabs right")
+            .focusable(true)
+            .press_on_return()
+            .w(28.0)
+            .min_h(min_h)
+            .center()
+            .fill(c.surface_subtle)
+            .hover(tonal_hover_surface(skin))
+            .cursor(Cursor::Pointer)
+            .on_press(move |_s: &mut S, tx: &mut Tx| {
+                tx.scroll_to_x(scroll_key.clone(), 9999.0);
+            })
+            .child(
+                text("›")
+                    .single_line()
+                    .font(t.mono_md.to_text_style())
+                    .color(c.text_primary),
+            ),
+        [b.standard, b.standard, b.standard, b.standard],
+        c.border_strong,
+        ctx.scale_factor,
+    );
+    row()
+        .w_full()
+        .min_w(0.0)
+        .items_stretch()
+        .child(viewport)
+        .child(scroll_cue)
+}
+
 // ============================================================================
 // #19 Accordion
 // ============================================================================
@@ -1083,16 +1272,14 @@ pub fn accordion<S: 'static>(
         ctx.scale_factor,
     );
     panel = panel.child(panel_border);
-    with_directional_shadow_gutter(
-        elevated_surface(
-            skin,
-            ElevationTier::Tier2,
-            ShadowPolarity::Neutral,
-            ctx.scale_factor,
-            panel,
-        ),
-        shadow_gutter_dp(skin, ElevationTier::Tier2),
+    elevated_surface(
+        skin,
+        ElevationTier::Tier2,
+        ShadowPolarity::Neutral,
+        ctx.scale_factor,
+        panel,
     )
+    .w_full()
 }
 
 // ============================================================================

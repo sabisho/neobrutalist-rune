@@ -232,8 +232,26 @@ impl NavChoreography {
         }
     }
 
+    /// Immediately snaps navigation to `bp` in [`NavTransitionPhase::Stable`] state
+    /// (`visibility_factor() == 1.0`, `is_animating() == false`).
+    ///
+    /// Use this for cold launches, snapshot scenes, and tests that do not drive `poll()` ticks.
+    pub const fn snap_to(&mut self, bp: Breakpoint) {
+        let surface = bp.nav_surface();
+        self.active = surface;
+        self.target = surface;
+        self.phase = NavTransitionPhase::Stable;
+        self.elapsed_ms = 0;
+    }
+
     /// Updates the desired breakpoint, triggering Exit → Enter choreography when crossing edges
     /// (or snapping in `0ms` when `reduced_motion` is `true`).
+    ///
+    /// **Important:** Apps calling `set_breakpoint(bp, false)` **must** persist `NavChoreography`
+    /// in app state and advance [`Self::tick`]`(dt_ms)` + [`schedule_animation_frame`]`(tx,
+    /// chor.is_animating())` inside `poll()`. For cold launches, snapshot scenes, or immediate
+    /// viewport initialization without a `poll()` loop, call [`Self::snap_to`]`(bp)` instead so
+    /// navigation does not stall in `Exiting` or at `visibility_factor() == 0.0`.
     pub fn set_breakpoint(&mut self, bp: Breakpoint, reduced_motion: bool) {
         let next = bp.nav_surface();
         self.target = next;

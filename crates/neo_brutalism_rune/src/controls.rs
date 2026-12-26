@@ -8,7 +8,7 @@ use rune::{
 };
 
 use crate::elevation::{ElevationTier, ShadowPolarity, elevated_surface, resolve_shadow};
-use crate::press::{PressConfig, pressable_surface, pressable_surface_native, pressable_surface_stateful};
+use crate::press::{PressConfig, pressable_surface_native, pressable_surface_stateful};
 use crate::shaders::disabled_hatch_overlay;
 use crate::skin::{
     Skin, ThemeContext, tonal_hover_accent, tonal_hover_danger, tonal_hover_surface,
@@ -147,6 +147,7 @@ pub struct ButtonConfig<'a> {
     pub pressed: bool,
     pub disabled: bool,
     pub loading: bool,
+    pub full_width: bool,
     pub icon: Option<&'a str>,
 }
 
@@ -160,6 +161,7 @@ impl<'a> ButtonConfig<'a> {
             pressed: false,
             disabled: false,
             loading: false,
+            full_width: false,
             icon: None,
         }
     }
@@ -192,6 +194,12 @@ impl<'a> ButtonConfig<'a> {
 
     pub const fn loading(mut self, loading: bool) -> Self {
         self.loading = loading;
+        self
+    }
+
+    /// Stretches the button face and hitbox to fill the parent width instead of `.self_start()`.
+    pub const fn full_width(mut self, on: bool) -> Self {
+        self.full_width = on;
         self
     }
 
@@ -251,7 +259,7 @@ pub fn button_stateful<S: 'static>(
         }
     };
 
-    let min_h = ctx.min_hit_target_dp();
+    let min_h = ctx.min_hit_target_dp().max(40.0);
     let content = match cfg.variant {
         ButtonVariant::Icon => el()
             .size(min_h, min_h)
@@ -304,13 +312,16 @@ pub fn button_stateful<S: 'static>(
         }
     };
 
-    let face = if border_c == Color::TRANSPARENT {
+    let mut face = if border_c == Color::TRANSPARENT {
         content
     } else {
         apply_inset_border(content, b.strong, border_c, ctx.scale_factor)
     };
+    if cfg.full_width {
+        face = face.w_full();
+    }
 
-    let wrapped = pressable_surface_stateful(
+    let mut wrapped = pressable_surface_stateful(
         skin,
         ctx,
         PressConfig::new(cfg.key)
@@ -325,7 +336,12 @@ pub fn button_stateful<S: 'static>(
         on_hover,
         on_pressing,
     );
-    apply_focus_ring(wrapped, skin, ctx.scale_factor).self_start()
+    if cfg.full_width {
+        wrapped = wrapped.w_full();
+        apply_focus_ring(wrapped, skin, ctx.scale_factor)
+    } else {
+        apply_focus_ring(wrapped, skin, ctx.scale_factor).self_start()
+    }
 }
 
 /// `#5 Button` — Zero-state retained mechanical button driven purely by Rune's native
@@ -407,7 +423,7 @@ pub fn button<S: 'static>(
         label_el
     };
 
-    let min_h = ctx.min_hit_target_dp();
+    let min_h = ctx.min_hit_target_dp().max(40.0);
     let mut inner = match cfg.variant {
         ButtonVariant::Icon => el()
             .size(min_h, min_h)
@@ -464,8 +480,8 @@ pub fn button<S: 'static>(
             inner = inner.group_border(hb);
         }
     }
-    if !is_disabled {
-        inner = inner.press_brightness(0.90);
+    if cfg.full_width {
+        inner = inner.w_full();
     }
 
     let face = if border_c == Color::TRANSPARENT && hover_border.is_none() {
@@ -474,7 +490,7 @@ pub fn button<S: 'static>(
         apply_inset_border(inner, b.strong, border_c, ctx.scale_factor)
     };
 
-    let wrapped = pressable_surface_native(
+    let mut wrapped = pressable_surface_native(
         skin,
         ctx,
         PressConfig::new(cfg.key)
@@ -485,7 +501,12 @@ pub fn button<S: 'static>(
         face,
         on_press,
     );
-    apply_focus_ring(wrapped, skin, ctx.scale_factor).self_start()
+    if cfg.full_width {
+        wrapped = wrapped.w_full();
+        apply_focus_ring(wrapped, skin, ctx.scale_factor)
+    } else {
+        apply_focus_ring(wrapped, skin, ctx.scale_factor).self_start()
+    }
 }
 
 // ============================================================================
@@ -628,7 +649,8 @@ pub fn text_input<S: 'static>(
         ShadowPolarity::Neutral,
         ctx.scale_factor,
         bordered,
-    );
+    )
+    .w_full();
 
     let mut stack = col().w_full().gap(sp.s1);
     if let Some(label) = cfg.label {
@@ -638,21 +660,24 @@ pub fn text_input<S: 'static>(
                 .color(c.text_muted),
         );
     }
-    stack = stack.child(with_directional_shadow_gutter(
-        elevated,
-        shadow_gutter_dp(skin, ElevationTier::Tier1),
-    ));
+    // No inner `pr(8).pb(8)` gutter so `row().center_y()` aligns `text_input`, `button`,
+    // and `dropdown` on identical top/bottom border baselines.
+    stack = stack.child(elevated);
     if let Some(err) = cfg.error {
         stack = stack.child(
-            text(err)
-                .font(t.body_sm.to_text_style())
-                .color(c.status_danger),
+            el().pt(3.0).child(
+                text(err)
+                    .font(t.body_sm.to_text_style())
+                    .color(c.status_danger),
+            ),
         );
     } else if let Some(helper) = cfg.helper {
         stack = stack.child(
-            text(helper)
-                .font(t.body_sm.to_text_style())
-                .color(c.text_muted),
+            el().pt(3.0).child(
+                text(helper)
+                    .font(t.body_sm.to_text_style())
+                    .color(c.text_muted),
+            ),
         );
     }
     stack
@@ -690,11 +715,7 @@ pub fn switch<S: 'static>(
     } else {
         c.surface_card
     };
-    let border_c = if on && !disabled {
-        c.text_on_accent
-    } else {
-        c.border_strong
-    };
+    let border_c = c.border_strong;
 
     let thumb = apply_inset_border(
         el().key(format!("{key}-thumb"))
@@ -1325,11 +1346,16 @@ pub fn dropdown_with_highlight<S: 'static>(
         );
     if cfg.disabled {
         trigger_face = trigger_face.child(disabled_hatch_overlay(skin));
+    } else {
+        if ctx.allow_hover_lift() {
+            trigger_face = trigger_face.group_fill(tonal_hover_surface(skin));
+        }
+        trigger_face = trigger_face.press_fill(c.surface_subtle);
     }
     trigger_face = apply_inset_border(trigger_face, b.strong, c.border_strong, ctx.scale_factor);
 
     let toggle_press = on_toggle.clone();
-    let trigger = pressable_surface(
+    let trigger = pressable_surface_native(
         skin,
         ctx,
         PressConfig::new(cfg.key)
@@ -1339,7 +1365,6 @@ pub fn dropdown_with_highlight<S: 'static>(
             .disabled(cfg.disabled),
         trigger_face,
         toggle_press,
-        |_, _, _| {},
     );
 
     let on_toggle_key_cb = {
@@ -1468,6 +1493,7 @@ pub fn dropdown_with_highlight<S: 'static>(
         );
         let outside_close = on_close.clone();
         menu_list = menu_list.child(border_overlay).on_escape(on_close);
+        let menu_g = shadow_gutter_dp(skin, ElevationTier::Tier3);
         let floating_menu = with_directional_shadow_gutter(
             elevated_surface(
                 skin,
@@ -1476,7 +1502,7 @@ pub fn dropdown_with_highlight<S: 'static>(
                 ctx.scale_factor,
                 menu_list,
             ),
-            shadow_gutter_dp(skin, ElevationTier::Tier3),
+            menu_g,
         )
         .anchored_fit(cfg.key, Side::Bottom, Align::Start, sp.s1)
         .anchored_flip(true)
@@ -1487,4 +1513,254 @@ pub fn dropdown_with_highlight<S: 'static>(
     }
 
     wrap
+}
+
+// ============================================================================
+// SearchInput & NumericStepper (promoted reusable controls)
+// ============================================================================
+
+/// Configuration for [`search_input`].
+#[derive(Clone, Copy, Debug)]
+pub struct SearchInputConfig<'a> {
+    pub key: &'a str,
+    pub clear_key: &'a str,
+    pub placeholder: &'a str,
+    pub has_query: bool,
+    pub disabled: bool,
+    pub autofocus: bool,
+}
+
+impl<'a> SearchInputConfig<'a> {
+    pub const fn new(
+        key: &'a str,
+        clear_key: &'a str,
+        placeholder: &'a str,
+        has_query: bool,
+    ) -> Self {
+        Self {
+            key,
+            clear_key,
+            placeholder,
+            has_query,
+            disabled: false,
+            autofocus: false,
+        }
+    }
+
+    pub const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub const fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
+}
+
+/// Bordered live search field paired with a persistent clear `×` icon button that stays mounted
+/// while typing so IME & cursor focus never break during partial filtering.
+pub fn search_input<S: 'static>(
+    skin: &dyn Skin,
+    ctx: ThemeContext,
+    cfg: SearchInputConfig<'_>,
+    edit: &TextEdit,
+    lens: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let sp = skin.spacing();
+    let mut input_el = text_input(
+        skin,
+        ctx,
+        TextInputConfig::new(cfg.key, cfg.placeholder).disabled(cfg.disabled),
+        edit,
+        lens,
+    );
+    if cfg.autofocus && !cfg.disabled {
+        input_el = input_el.autofocus();
+    }
+    row()
+        .w_full()
+        .gap(sp.s2)
+        .center_y()
+        .child(el().grow(1.0).min_w(0.0).child(input_el))
+        .child(button(
+            skin,
+            ctx,
+            ButtonConfig::new(cfg.clear_key, "×")
+                .variant(ButtonVariant::Icon)
+                .disabled(cfg.disabled || !cfg.has_query),
+            on_clear,
+        ))
+}
+
+/// Configuration for [`numeric_stepper`] / [`numeric_stepper_editable`].
+#[derive(Clone, Copy, Debug)]
+pub struct NumericStepperConfig<'a> {
+    pub key_prefix: &'a str,
+    pub value: i32,
+    pub min: i32,
+    pub max: Option<i32>,
+    pub step: i32,
+    pub unit: &'a str,
+    pub disabled: bool,
+}
+
+impl<'a> NumericStepperConfig<'a> {
+    pub const fn new(key_prefix: &'a str, value: i32, max: Option<i32>, unit: &'a str) -> Self {
+        Self {
+            key_prefix,
+            value,
+            min: 0,
+            max,
+            step: 1,
+            unit,
+            disabled: false,
+        }
+    }
+
+    pub const fn min(mut self, min: i32) -> Self {
+        self.min = min;
+        self
+    }
+
+    pub const fn step(mut self, step: i32) -> Self {
+        self.step = step;
+        self
+    }
+
+    pub const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+/// Mechanical `− / tnum readout / +1` stepper with disabled diagonal-hatch bounds.
+pub fn numeric_stepper<S: 'static>(
+    skin: &dyn Skin,
+    ctx: ThemeContext,
+    cfg: NumericStepperConfig<'_>,
+    on_dec: impl Fn(&mut S, &mut Tx) + 'static,
+    on_inc: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let c = skin.colors();
+    let t = skin.typography();
+    let b = skin.border_widths();
+    let sp = skin.spacing();
+    let step = cfg.step.max(1);
+    let at_min = cfg.disabled || cfg.value <= cfg.min;
+    let at_max = cfg.disabled || cfg.max.is_some_and(|m| m > cfg.min && cfg.value >= m);
+    let readout = if cfg.unit.is_empty() {
+        match cfg.max {
+            Some(m) => format!("{:02} / {:02}", cfg.value, m),
+            None => format!("{:02}", cfg.value),
+        }
+    } else {
+        match cfg.max {
+            Some(m) => format!("{:02} / {:02} {}", cfg.value, m, cfg.unit),
+            None => format!("{:02} / ? {}", cfg.value, cfg.unit),
+        }
+    };
+    let dec_key = format!("{}-dec", cfg.key_prefix);
+    let inc_key = format!("{}-inc", cfg.key_prefix);
+    let inc_label = format!("+{step}");
+
+    let pill = apply_inset_border(
+        el().grow(1.0)
+            .min_w(0.0)
+            .min_h(ctx.min_hit_target_dp().max(40.0))
+            .px(sp.s3)
+            .center()
+            .fill(c.surface_subtle)
+            .child(
+                text(readout)
+                    .single_line()
+                    .font(t.mono_md.to_text_style())
+                    .color(if cfg.disabled {
+                        c.text_muted
+                    } else {
+                        c.text_primary
+                    }),
+            ),
+        b.strong,
+        c.border_strong,
+        ctx.scale_factor,
+    );
+
+    row()
+        .w_full()
+        .gap(sp.s2)
+        .center_y()
+        .child(button(
+            skin,
+            ctx,
+            ButtonConfig::new(&dec_key, "−")
+                .variant(ButtonVariant::Secondary)
+                .disabled(at_min),
+            on_dec,
+        ))
+        .child(pill)
+        .child(button(
+            skin,
+            ctx,
+            ButtonConfig::new(&inc_key, &inc_label)
+                .variant(ButtonVariant::Primary)
+                .disabled(at_max),
+            on_inc,
+        ))
+}
+
+/// Editable mechanical `− / [numeric TextEdit] / +1` stepper allowing direct keyboard entry
+/// alongside increment/decrement buttons.
+pub fn numeric_stepper_editable<S: 'static>(
+    skin: &dyn Skin,
+    ctx: ThemeContext,
+    cfg: NumericStepperConfig<'_>,
+    edit: &TextEdit,
+    lens: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+    on_dec: impl Fn(&mut S, &mut Tx) + 'static,
+    on_inc: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let sp = skin.spacing();
+    let step = cfg.step.max(1);
+    let at_min = cfg.disabled || cfg.value <= cfg.min;
+    let at_max = cfg.disabled || cfg.max.is_some_and(|m| m > cfg.min && cfg.value >= m);
+    let dec_key = format!("{}-dec", cfg.key_prefix);
+    let input_key = format!("{}-input", cfg.key_prefix);
+    let inc_key = format!("{}-inc", cfg.key_prefix);
+    let inc_label = format!("+{step}");
+    let placeholder = match cfg.max {
+        Some(m) if !cfg.unit.is_empty() => format!("0–{m} {}", cfg.unit),
+        Some(m) => format!("0–{m}"),
+        None if !cfg.unit.is_empty() => cfg.unit.to_owned(),
+        None => "0".to_owned(),
+    };
+
+    row()
+        .w_full()
+        .gap(sp.s2)
+        .center_y()
+        .child(button(
+            skin,
+            ctx,
+            ButtonConfig::new(&dec_key, "−")
+                .variant(ButtonVariant::Secondary)
+                .disabled(at_min),
+            on_dec,
+        ))
+        .child(el().grow(1.0).min_w(0.0).child(text_input(
+            skin,
+            ctx,
+            TextInputConfig::new(&input_key, &placeholder).disabled(cfg.disabled),
+            edit,
+            lens,
+        )))
+        .child(button(
+            skin,
+            ctx,
+            ButtonConfig::new(&inc_key, &inc_label)
+                .variant(ButtonVariant::Primary)
+                .disabled(at_max),
+            on_inc,
+        ))
 }

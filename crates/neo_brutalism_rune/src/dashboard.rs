@@ -230,21 +230,62 @@ pub struct BarScale {
     pub ticks: [f32; 4],
 }
 
-/// Computes a safe non-zero maximum scale and 4 evenly spaced Y-axis ticks.
+/// Computes a safe non-zero maximum scale and 4 evenly spaced, human-friendly "nice" Y-axis ticks.
+///
+/// For small integer data (e.g., max `5`), chooses integer step sizes (`[0, 2, 4, 6]`) so
+/// rounded tick labels never become uneven (`0 / 2 / 3 / 5`) and bars align strictly with ticks.
+/// Returns `max_value = 1.0` for empty, negative, or non-finite input slices.
 pub fn compute_bar_scale(data: &[BarDatum<'_>], max_override: Option<f32>) -> BarScale {
     let raw_max = max_override.unwrap_or_else(|| {
         data.iter()
             .map(|d| if d.value.is_finite() && d.value > 0.0 { d.value } else { 0.0 })
             .fold(0.0_f32, f32::max)
     });
-    let max_value = if raw_max.is_finite() && raw_max > 0.0 {
-        raw_max
-    } else {
+    if !raw_max.is_finite() || raw_max <= 0.0 {
+        return BarScale {
+            max_value: 1.0,
+            ticks: [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0],
+        };
+    }
+
+    let raw_step = raw_max / 3.0;
+    let exp = raw_step.log10().floor();
+    let mag = 10.0_f32.powf(exp);
+    let frac = raw_step / mag;
+    let nice_mult = if frac <= 1.0 + 1e-5 {
         1.0
+    } else if frac <= 2.0 + 1e-5 {
+        2.0
+    } else if frac <= 2.5 + 1e-5 && mag >= 10.0 {
+        2.5
+    } else if frac <= 3.0 + 1e-5 {
+        3.0
+    } else if frac <= 4.0 + 1e-5 {
+        4.0
+    } else if frac <= 5.0 + 1e-5 {
+        5.0
+    } else {
+        10.0
     };
+    let step = if raw_max >= 1.0 && (raw_max.fract().abs() < 1e-4) {
+        (nice_mult * mag).ceil().max(1.0)
+    } else {
+        nice_mult * mag
+    };
+    let max_value = step * 3.0;
     BarScale {
         max_value,
-        ticks: [0.0, max_value / 3.0, max_value * (2.0 / 3.0), max_value],
+        ticks: [0.0, step, step * 2.0, max_value],
+    }
+}
+
+fn format_bar_tick(tick: f32) -> String {
+    if !tick.is_finite() {
+        "0".to_owned()
+    } else if (tick - tick.round()).abs() < 1e-3 {
+        format!("{:.0}", tick.round())
+    } else {
+        format!("{tick:.1}")
     }
 }
 
@@ -301,7 +342,8 @@ pub fn bar_chart<S: 'static>(
     let tooltip_overlay = if let Some(hi) = hovered_index
         && let Some(datum) = data.get(hi)
     {
-        el().key(format!("{key}-tip"))
+        row()
+            .key(format!("{key}-tip"))
             .absolute(0.0, 0.0)
             .w_full()
             .justify_end()
@@ -312,7 +354,8 @@ pub fn bar_chart<S: 'static>(
                 &format!("{}: {}", datum.label, format_datum(datum.value, 1)),
             ))
     } else {
-        el().key(format!("{key}-tip"))
+        row()
+            .key(format!("{key}-tip"))
             .absolute(0.0, 0.0)
             .size(0.0, 0.0)
             .inert()
@@ -326,7 +369,7 @@ pub fn bar_chart<S: 'static>(
                 .pr(8.0);
             for tick in scale.ticks.iter().rev() {
                 y_labels = y_labels.child(
-                    text(format!("{tick:.0}"))
+                    text(format_bar_tick(*tick))
                         .font(t.micro_axis.to_text_style())
                         .color(c.viz_axis_text),
                 );
@@ -357,7 +400,11 @@ pub fn bar_chart<S: 'static>(
                         BarStyle::Highlight => c.accent_primary,
                     }
                 };
-                let bar_h = (frac * (safe_h - 6.0)).max(2.0);
+                let bar_h = if safe_val > 0.0 {
+                    (frac * safe_h).max(2.0)
+                } else {
+                    0.0
+                };
                 let mut bar_el = el().w_full().h(bar_h).fill(fill);
                 if datum.style == BarStyle::Projected {
                     bar_el = bar_el.child(hatch_layer(
@@ -374,19 +421,39 @@ pub fn bar_chart<S: 'static>(
                         p.crosshatch_spacing,
                     ));
                 }
-                bar_el = apply_inset_border(bar_el, border_w, c.border_strong, ctx.scale_factor);
+                if bar_h > 0.0 {
+                    bar_el = apply_inset_border(bar_el, border_w, c.border_strong, ctx.scale_factor);
+                }
 
-                let cb = on_hover.clone();
-                let slot = col()
-                    .key(format!("{key}-bar-{idx}"))
-                    .grow(1.0)
-                    .h_full()
-                    .justify_end()
-                    .cursor(Cursor::Pointer)
-                    .on_hover_change(move |s: &mut S, h, tx: &mut Tx| {
-                        cb(s, if h { Some(idx) } else { None }, tx);
-                    })
-                    .child(bar_el);
+                let a11y_label = format!("{}: {}", datum.label, format_datum(datum.value, 1));
+                let cb_hover = on_hover.clone();
+                let cb_focus = on_hover.clone();
+                let cb_press = on_hover.clone();
+                let slot = apply_inset_focus_ring(
+                    col()
+                        .key(format!("{key}-bar-{idx}"))
+                        .role("button")
+                        .label(a11y_label)
+                        .focusable(true)
+                        .press_on_return()
+                        .grow(1.0)
+                        .h_full()
+                        .justify_end()
+                        .cursor(Cursor::Pointer)
+                        .on_hover_change(move |s: &mut S, h, tx: &mut Tx| {
+                            cb_hover(s, if h { Some(idx) } else { None }, tx);
+                        })
+                        .on_focus_change(move |s: &mut S, f, tx: &mut Tx| {
+                            cb_focus(s, if f { Some(idx) } else { None }, tx);
+                        })
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
+                            let next = if is_hovered { None } else { Some(idx) };
+                            cb_press(s, next, tx);
+                        })
+                        .child(bar_el),
+                    skin,
+                    ctx.scale_factor,
+                );
                 bars_row = bars_row.child(slot);
             }
 
@@ -462,16 +529,30 @@ pub fn bar_chart<S: 'static>(
                     ));
                 }
                 bar_el = apply_inset_border(bar_el, border_w, c.border_strong, ctx.scale_factor);
-                let cb = on_hover.clone();
-                stack = stack.child(
+                let a11y_label = format!("{}: {}", datum.label, format_datum(datum.value, 1));
+                let cb_hover = on_hover.clone();
+                let cb_focus = on_hover.clone();
+                let cb_press = on_hover.clone();
+                stack = stack.child(apply_inset_focus_ring(
                     row()
                         .key(format!("{key}-hbar-{idx}"))
+                        .role("button")
+                        .label(a11y_label)
+                        .focusable(true)
+                        .press_on_return()
                         .w_full()
                         .gap(10.0)
                         .center_y()
                         .cursor(Cursor::Pointer)
                         .on_hover_change(move |s: &mut S, h, tx: &mut Tx| {
-                            cb(s, if h { Some(idx) } else { None }, tx);
+                            cb_hover(s, if h { Some(idx) } else { None }, tx);
+                        })
+                        .on_focus_change(move |s: &mut S, f, tx: &mut Tx| {
+                            cb_focus(s, if f { Some(idx) } else { None }, tx);
+                        })
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
+                            let next = if is_hovered { None } else { Some(idx) };
+                            cb_press(s, next, tx);
                         })
                         .child(
                             el().w(64.0).min_w(0.0).clip_x().child(
@@ -490,11 +571,23 @@ pub fn bar_chart<S: 'static>(
                                     .color(c.text_primary),
                             ),
                         ),
-                );
+                    skin,
+                    ctx.scale_factor,
+                ));
             }
             col().w_full().child(tooltip_overlay).child(stack)
         }
     }
+}
+
+/// Surface polarity preset for [`sparkline_with_polarity`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SparklinePolarity {
+    /// Standard card surface (`viz.sparkline_stroke` and `viz.sparkline_node`).
+    #[default]
+    Default,
+    /// High-contrast ink on an `AccentHero` card (`text.on_accent` for both stroke and node).
+    OnAccent,
 }
 
 /// `#29 Sparkline` — Sharp, **angular polyline** (strictly zero Bezier smoothing), `2.5dp` stroke
@@ -505,6 +598,36 @@ pub fn sparkline(
     values: &[f32],
     width_dp: f32,
     height_dp: f32,
+) -> El {
+    sparkline_with_polarity(skin, ctx, values, width_dp, height_dp, SparklinePolarity::Default)
+}
+
+/// `#29 Sparkline` choosing default or high-contrast `OnAccent` stroke/node tokens.
+pub fn sparkline_with_polarity(
+    skin: &dyn Skin,
+    ctx: ThemeContext,
+    values: &[f32],
+    width_dp: f32,
+    height_dp: f32,
+    polarity: SparklinePolarity,
+) -> El {
+    let c = skin.colors();
+    let (stroke, node) = match polarity {
+        SparklinePolarity::Default => (c.viz_sparkline_stroke, c.viz_sparkline_node),
+        SparklinePolarity::OnAccent => (c.text_on_accent, c.text_on_accent),
+    };
+    sparkline_colored(skin, ctx, values, width_dp, height_dp, stroke, node)
+}
+
+/// `#29 Sparkline` with explicit stroke and terminal-node colors.
+pub fn sparkline_colored(
+    skin: &dyn Skin,
+    ctx: ThemeContext,
+    values: &[f32],
+    width_dp: f32,
+    height_dp: f32,
+    stroke_color: Color,
+    node_color: Color,
 ) -> El {
     let c = skin.colors();
     let d = skin.dashboard();
@@ -556,7 +679,7 @@ pub fn sparkline(
 
     let stroke_w = snap_dp(d.sparkline_stroke, ctx.scale_factor);
     let shape = Shape::new()
-        .stroke(pts.clone(), stroke_w, c.viz_sparkline_stroke)
+        .stroke(pts.clone(), stroke_w, stroke_color)
         .view_box(safe_w, safe_h);
 
     let mut container = el().size(safe_w, safe_h).shape(shape);
@@ -565,7 +688,7 @@ pub fn sparkline(
         container = container.child(apply_inset_border(
             el().absolute(lx - node * 0.5, ly - node * 0.5)
                 .size(node, node)
-                .fill(c.viz_sparkline_node),
+                .fill(node_color),
             b.standard,
             c.border_strong,
             ctx.scale_factor,
@@ -671,7 +794,7 @@ pub fn activity_heatmap<S: 'static>(
 
     let mut cols_stack = col().key(format!("{key}-cols"));
     if !month_labels.is_empty() {
-        let mut months_row = row().key(format!("{key}-months")).h(16.0).gap(gap);
+        let mut months_row = row().key(format!("{key}-months")).h(18.0).gap(gap);
         let step = (weeks / month_labels.len()).max(1);
         for (i, &lbl) in month_labels.iter().enumerate() {
             let w = (step as f32) * (cell_sz + gap) - gap;
@@ -705,17 +828,35 @@ pub fn activity_heatmap<S: 'static>(
                 } else {
                     (d.heatmap_cell_border, c.border_strong)
                 };
-                let cb = on_hover.clone();
-                let sq = apply_inset_border(
-                    el().key(format!("{key}-c-{idx}"))
-                        .size(cell_sz, cell_sz)
-                        .fill(fill)
-                        .cursor(Cursor::Pointer)
-                        .on_hover_change(move |s: &mut S, h, tx: &mut Tx| {
-                            cb(s, if h { Some(idx) } else { None }, tx);
-                        }),
-                    border_w,
-                    border_c,
+                let a11y_label = format!("{}: {} sessions", cell.date_label, cell.count);
+                let cb_hover = on_hover.clone();
+                let cb_focus = on_hover.clone();
+                let cb_press = on_hover.clone();
+                let sq = apply_focus_ring(
+                    apply_inset_border(
+                        el().key(format!("{key}-c-{idx}"))
+                            .role("button")
+                            .label(a11y_label)
+                            .focusable(true)
+                            .press_on_return()
+                            .size(cell_sz, cell_sz)
+                            .fill(fill)
+                            .cursor(Cursor::Pointer)
+                            .on_hover_change(move |s: &mut S, h, tx: &mut Tx| {
+                                cb_hover(s, if h { Some(idx) } else { None }, tx);
+                            })
+                            .on_focus_change(move |s: &mut S, f, tx: &mut Tx| {
+                                cb_focus(s, if f { Some(idx) } else { None }, tx);
+                            })
+                            .on_press(move |s: &mut S, tx: &mut Tx| {
+                                let next = if is_hovered { None } else { Some(idx) };
+                                cb_press(s, next, tx);
+                            }),
+                        border_w,
+                        border_c,
+                        ctx.scale_factor,
+                    ),
+                    skin,
                     ctx.scale_factor,
                 );
                 wk_col = wk_col.child(sq);
@@ -726,25 +867,31 @@ pub fn activity_heatmap<S: 'static>(
         matrix = matrix.child(wk_col);
     }
 
-    let grid_block = row()
-        .key(format!("{key}-grid"))
-        .child(weekday_col)
-        .child(cols_stack.child(matrix));
+    // Keep `weekday_col` outside the `.scroll_x()` viewport so Mon/Wed/Fri stay pinned/sticky
+    // while weeks scroll horizontally on Medium/Compact viewports.
+    let matrix_block = cols_stack.child(matrix);
     let vp_key = format!("{key}-viewport");
     let scroll_or_static = if bp.is_expanded() {
-        el().key(vp_key).w_full().child(grid_block)
+        el().key(vp_key).grow(1.0).min_w(0.0).child(matrix_block)
     } else {
         let scroll_target_x = (weeks as f32) * (cell_sz + gap);
         let target_key = vp_key.clone();
         el().key(vp_key)
-            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
             .scroll_x()
             .pb(8.0)
             .on_mount(move |_s: &mut S, tx: &mut Tx| {
                 tx.scroll_to_x(target_key.clone(), scroll_target_x);
             })
-            .child(grid_block)
+            .child(matrix_block)
     };
+    let grid_block = row()
+        .key(format!("{key}-grid"))
+        .w_full()
+        .items_start()
+        .child(weekday_col)
+        .child(scroll_or_static);
 
     let mut legend = row().key(format!("{key}-legend")).gap(4.0).center_y().child(
         text("Less")
@@ -791,7 +938,8 @@ pub fn activity_heatmap<S: 'static>(
     let tooltip_overlay = if let Some(hi) = hovered_index
         && let Some(cell) = cells.get(hi)
     {
-        el().key(format!("{key}-tip"))
+        row()
+            .key(format!("{key}-tip"))
             .absolute(0.0, 0.0)
             .w_full()
             .justify_end()
@@ -802,7 +950,8 @@ pub fn activity_heatmap<S: 'static>(
                 &format!("{} — {} sessions", cell.date_label, cell.count),
             ))
     } else {
-        el().key(format!("{key}-tip"))
+        row()
+            .key(format!("{key}-tip"))
             .absolute(0.0, 0.0)
             .size(0.0, 0.0)
             .inert()
@@ -813,7 +962,7 @@ pub fn activity_heatmap<S: 'static>(
         .w_full()
         .gap(10.0)
         .child(tooltip_overlay)
-        .child(scroll_or_static)
+        .child(grid_block)
         .child(footer)
 }
 

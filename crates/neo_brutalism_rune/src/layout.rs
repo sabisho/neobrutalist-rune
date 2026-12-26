@@ -1,15 +1,16 @@
 //! Responsive layout containers: [`bento_grid`], [`adaptive_grid`], and [`responsive_stack`].
 //!
 //! Powered by Rune's native CSS Grid (`El::grid_columns` + `El::grid_place`) so row heights match
-//! cleanly across asymmetric spans with zero manual flex-basis drift, and every container reserves
-//! `>= 8dp` right/bottom paint-bleed padding so hard shadows never clip.
+//! cleanly across asymmetric spans with zero manual flex-basis drift.
+//!
+//! Outer viewport/overlay containers (`app_shell_full`, `modal`, `bottom_sheet`) own paint-bleed
+//! shadow gutters; `bento_grid` and `adaptive_grid` do **not** append extra right/bottom padding
+//! so rows align flush with sibling standalone `card()` panels and nested grids.
 
 use rune::{El, GridTrack, col, el, row};
 
-use crate::elevation::ElevationTier;
 use crate::responsive::Breakpoint;
 use crate::skin::Skin;
-use crate::snap::{shadow_gutter_dp, with_directional_shadow_gutter};
 
 /// Asymmetric column span presets for [`bento_grid`] (12-col Expanded / 6-col Medium / 1-col Compact).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -149,7 +150,8 @@ pub fn pack_bento_items(
 }
 
 /// Asymmetric dashboard layout container collapsing cleanly `12 → 6 → 1` columns with matching
-/// row heights and `>= 8dp` paint-bleed padding so `Tier 2` Bento shadows never clip.
+/// row heights. Relies on outer container shadow gutters (e.g. `app_shell_full`) so sibling
+/// standalone `card()` panels and nested grids share pixel-identical right edges.
 pub fn bento_grid(skin: &dyn Skin, bp: Breakpoint, items: Vec<(BentoSpan, El)>) -> El {
     let spans: Vec<BentoSpan> = items.iter().map(|(s, _)| *s).collect();
     let (max_cols, gap) = bento_metrics(bp, skin);
@@ -166,7 +168,7 @@ pub fn bento_grid(skin: &dyn Skin, bp: Breakpoint, items: Vec<(BentoSpan, El)>) 
         grid = grid.child(child.min_w(0.0).grid_place(p.col, p.cols, p.row, p.rows));
     }
 
-    with_directional_shadow_gutter(grid, shadow_gutter_dp(skin, ElevationTier::Tier2))
+    grid
 }
 
 /// Computes the uniform column count for [`adaptive_grid`] given container width, minimum item
@@ -189,9 +191,10 @@ pub fn adaptive_grid_columns(container_width_dp: f32, min_item_width_dp: f32, ga
     (count as usize).max(1)
 }
 
-/// Auto-reflowing uniform grid preserving `>= 8dp` right/bottom shadow bleed padding.
+/// Auto-reflowing uniform grid relying on outer container shadow gutters so right edges align
+/// cleanly with sibling `card()` panels and `bento_grid` rows.
 pub fn adaptive_grid(
-    skin: &dyn Skin,
+    _skin: &dyn Skin,
     container_width_dp: f32,
     min_item_width_dp: f32,
     gap_dp: f32,
@@ -210,7 +213,7 @@ pub fn adaptive_grid(
         grid = grid.child(item.min_w(0.0));
     }
 
-    with_directional_shadow_gutter(grid, shadow_gutter_dp(skin, ElevationTier::Tier2))
+    grid
 }
 
 /// Breakpoint-aware stack switching from horizontal (`Expanded` / `Medium`) to vertical

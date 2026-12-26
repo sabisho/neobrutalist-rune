@@ -7,7 +7,7 @@ use crate::elevation::{ElevationTier, ShadowPolarity};
 use crate::press::compute_press_offsets;
 use crate::responsive::Breakpoint;
 use crate::skin::{Skin, ThemeContext, tonal_hover_accent, tonal_hover_surface};
-use crate::snap::{apply_inset_border, shadow_gutter_dp, with_directional_shadow_gutter};
+use crate::snap::apply_inset_border;
 
 /// Display mode for [`pagination`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -340,5 +340,5 @@ pub fn pagination<S: 'static>(
         }
     }
 
-    with_directional_shadow_gutter(bar, shadow_gutter_dp(skin, ElevationTier::Tier1))
+    bar
 }

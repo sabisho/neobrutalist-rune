@@ -101,6 +101,15 @@ pub fn apply_inset_border_sides(
 
 /// Minimum paint-bleed / shadow gutter (in logical `dp`) required for `tier`, always guaranteeing
 /// at least `shadow_offset_dp.gutter_min` (`8.0dp`).
+///
+/// **Shadow-gutter ownership rule (v1.1+):**
+/// Outer viewport and floating overlay containers (`app_shell_full`, `modal`, `command_palette`,
+/// `bottom_sheet`, `toast`, floating `dropdown` menus, and floating `date_picker` popovers) own
+/// paint-bleed gutters. In-flow layout containers (`bento_grid`, `adaptive_grid`) and leaf
+/// controls (`text_input`, `progress_bar_solid`, `stacked_progress_bar`, `media_frame`,
+/// `accordion`, `empty_state`, `pagination`, `date_picker` triggers) do **not** double-pad with
+/// `pr(8).pb(8)` so sibling cards, grids, and inline control rows share pixel-identical right
+/// edges and vertical baselines.
 #[inline]
 pub fn shadow_gutter_dp(skin: &dyn Skin, tier: ElevationTier) -> f32 {
     let offsets = skin.shadow_offsets();

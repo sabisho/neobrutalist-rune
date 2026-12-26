@@ -3,7 +3,10 @@
 //! tab-switch ghosting), and `>= 8dp` shadow-guttered scrollable content slot with Neo-Brutalist
 //! `12dp` bordered scrollbar.
 
-use rune::{Anim, Color, Cursor, Drag, El, Phase, ScrollPos, Shape, Side, Tx, col, el, row, text};
+use rune::{
+    Anim, Color, Cursor, Drag, El, Phase, ScrollPos, ScrollSpec, Shape, Side, Tx, col, el, row,
+    text,
+};
 
 use crate::controls::{apply_focus_ring, apply_inset_focus_ring};
 use crate::snap::snap_dp;
@@ -27,12 +30,24 @@ fn nav_chrome_fill(skin: &dyn Skin) -> Color {
     skin.colors().surface_chrome
 }
 
-use crate::elevation::ElevationTier;
+use crate::elevation::{ElevationTier, ShadowPolarity};
+use crate::press::{PressConfig, pressable_surface_native};
 use crate::responsive::{NavChoreography, NavSurface};
 use crate::scrollbar::{ScrollState, scroll_area, scroll_right_clearance_dp};
 use crate::shaders::pattern_for_shader;
 use crate::skin::{Skin, SurfaceShader, ThemeContext, tonal_hover_accent, tonal_hover_surface};
 use crate::snap::{apply_inset_border, apply_inset_border_sides, shadow_gutter_dp};
+
+/// Visual styling mode for sidebar and icon-rail navigation items inside [`app_shell_full`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NavItemStyle {
+    /// Default flat navigation items (`Tier 0`, `border.subtle` inactive stroke).
+    #[default]
+    Flat,
+    /// Bordered tactile `Tier 1` buttons (`surface.card`, `border.strong`, `3dp` hard shadow bed,
+    /// tonal hover only, inward `40ms` press slam). Active route sits flush (`Tier 0`).
+    Tactile,
+}
 
 /// Width of the `Expanded` left sidebar in logical `dp`.
 pub const SIDEBAR_WIDTH_DP: f32 = 240.0;
@@ -126,6 +141,14 @@ pub struct AppShellConfig<'a> {
     pub sidebar_collapsed: bool,
     /// Preferred width of the `Expanded` left sidebar (clamped to `180dp..=340dp`).
     pub sidebar_width_dp: f32,
+    /// Visual style for sidebar and icon-rail navigation items (`Flat` default, `Tactile` opt-in).
+    pub nav_item_style: NavItemStyle,
+    /// Optional fixed height (`dp`, excluding `safe_area.top`) for the sidebar/rail brand header
+    /// band so its bottom `border.strong` rule aligns pixel-for-pixel with an adjacent `TopBar`.
+    pub header_height_dp: Option<f32>,
+    /// Whether mounting a new `route_key` automatically calls `tx.scroll_to_y(content_key, 0.0)`.
+    /// Defaults to `true`; disable when managing explicit scroll restoration (e.g. a back stack).
+    pub reset_scroll_on_mount: bool,
 }
 
 impl<'a> AppShellConfig<'a> {
@@ -149,6 +172,9 @@ impl<'a> AppShellConfig<'a> {
             shader_override: None,
             sidebar_collapsed: false,
             sidebar_width_dp: SIDEBAR_WIDTH_DP,
+            nav_item_style: NavItemStyle::Flat,
+            header_height_dp: None,
+            reset_scroll_on_mount: true,
         }
     }
 
@@ -196,6 +222,21 @@ impl<'a> AppShellConfig<'a> {
         self.sidebar_width_dp = width_dp;
         self
     }
+
+    pub const fn nav_item_style(mut self, style: NavItemStyle) -> Self {
+        self.nav_item_style = style;
+        self
+    }
+
+    pub const fn header_height_dp(mut self, height_dp: f32) -> Self {
+        self.header_height_dp = Some(height_dp);
+        self
+    }
+
+    pub const fn reset_scroll_on_mount(mut self, reset: bool) -> Self {
+        self.reset_scroll_on_mount = reset;
+        self
+    }
 }
 
 fn build_sidebar<S: 'static>(
@@ -215,20 +256,27 @@ fn build_sidebar<S: 'static>(
     let visible_w = (target_w * vis).max(0.0);
 
     let nav_bg = nav_chrome_fill(skin);
+    let is_tactile = cfg.nav_item_style == NavItemStyle::Tactile;
+    let item_gap = if is_tactile { 10.0 } else { sp.s2 };
+    let unified_header = cfg.header_height_dp.filter(|h| h.is_finite() && *h > 0.0);
+
     // Inner panel stays fixed at target_w and fully populated on frame 0 so returning from
     // Compact -> Expanded never flashes an empty placeholder rectangle.
     let mut inner = col()
         .key("nav-sidebar-inner")
         .w(target_w)
         .h_full()
-        .pt(sp.s5 + ctx.safe_area.top)
-        .pb(sp.s5 + ctx.safe_area.bottom)
-        .pl(sp.s4 + ctx.safe_area.left)
-        .pr(sp.s4)
-        .gap(sp.s2)
         .fill(nav_bg);
+    if unified_header.is_none() {
+        inner = inner
+            .pt(sp.s5 + ctx.safe_area.top)
+            .pb(sp.s5 + ctx.safe_area.bottom)
+            .pl(sp.s4 + ctx.safe_area.left)
+            .pr(sp.s4)
+            .gap(item_gap);
+    }
 
-    if cfg.title.is_some() || on_toggle_collapse.is_some() {
+    if cfg.title.is_some() || on_toggle_collapse.is_some() || unified_header.is_some() {
         let mut title_col = col().grow(1.0).min_w(0.0).gap(2.0);
         if let Some(title) = cfg.title {
             title_col = title_col.child(
@@ -244,7 +292,17 @@ fn build_sidebar<S: 'static>(
                     .color(c.text_muted),
             );
         }
-        let mut brand_row = row().key("nav-brand").w_full().pb(sp.s3).gap(8.0).center_y().child(title_col);
+        let mut brand_row = row().key("nav-brand").w_full().gap(8.0).center_y();
+        if let Some(hh) = unified_header {
+            brand_row = brand_row
+                .h(hh + ctx.safe_area.top)
+                .pt(ctx.safe_area.top)
+                .pl(sp.s4 + ctx.safe_area.left)
+                .pr(sp.s4)
+                .child(title_col);
+        } else {
+            brand_row = brand_row.pb(sp.s3).child(title_col);
+        }
         if let Some(toggle_cb) = on_toggle_collapse {
             let toggle_btn = apply_focus_ring(
                 el().key("nav-collapse-btn")
@@ -279,42 +337,59 @@ fn build_sidebar<S: 'static>(
         }
         brand_row = apply_inset_border_sides(
             brand_row,
-            [0.0, 0.0, b.standard, 0.0],
+            [0.0, 0.0, b.strong, 0.0],
             c.border_strong,
             ctx.scale_factor,
         );
         inner = inner.child(brand_row);
     }
 
+    let tactile_bottom = if is_tactile { 6.0 } else { 0.0 };
+    let mut list_container = if unified_header.is_some() {
+        col()
+            .w_full()
+            .pt(sp.s3)
+            .pb(sp.s5 + ctx.safe_area.bottom + tactile_bottom)
+            .pl(sp.s4 + ctx.safe_area.left)
+            .pr(sp.s4)
+            .gap(item_gap)
+    } else {
+        col()
+            .w_full()
+            .pb(tactile_bottom)
+            .gap(item_gap)
+    };
+
     for (idx, item) in cfg.items.iter().enumerate() {
         let handler = on_select.clone();
-        // Per v3.2 spec (`foundations/elevation-and-layers.md`): docked nav frame is flat
-        // (`2.5dp` seam border) and active nav item sits flush (`Tier 0`, matching latched Tabs).
-        let (fill, fg, border_c) = if item.active {
-            (c.accent_primary, c.text_on_accent, c.border_strong)
-        } else {
-            (nav_bg, c.text_primary, c.border_subtle)
-        };
-        let face = apply_inset_border(
-            row()
-                .group_press()
-                .press_offset(1.5, 1.5)
+        let btn = if is_tactile {
+            let (fill, fg, hover_fill, press_fill, tier, polarity) = if item.active {
+                (
+                    c.accent_primary,
+                    c.text_on_accent,
+                    tonal_hover_accent(skin),
+                    tonal_hover_accent(skin),
+                    ElevationTier::Tier0,
+                    ShadowPolarity::Accent,
+                )
+            } else {
+                (
+                    c.surface_card,
+                    c.text_primary,
+                    tonal_hover_surface(skin),
+                    c.surface_subtle,
+                    ElevationTier::Tier1,
+                    ShadowPolarity::Neutral,
+                )
+            };
+            let mut face = row()
                 .w_full()
-                .min_h(ctx.min_hit_target_dp().max(40.0))
+                .min_h(ctx.min_hit_target_dp().max(44.0))
                 .px(sp.s3)
                 .gap(sp.s3)
                 .center_y()
                 .fill(fill)
-                .hover(if item.active {
-                    tonal_hover_accent(skin)
-                } else {
-                    tonal_hover_surface(skin)
-                })
-                .press_fill(if item.active {
-                    tonal_hover_accent(skin)
-                } else {
-                    c.surface_subtle
-                })
+                .press_fill(press_fill)
                 .child(item.render_icon(fg, t, ctx.scale_factor))
                 .child(
                     el().grow(1.0).min_w(0.0).clip_x().child(
@@ -323,27 +398,88 @@ fn build_sidebar<S: 'static>(
                             .font(t.label_md.to_text_style())
                             .color(fg),
                     ),
-                ),
-            if item.active { b.strong } else { b.thin },
-            border_c,
-            ctx.scale_factor,
-        );
-        let btn = apply_focus_ring(
-            el().key(item.key)
-                .role("button")
-                .label(item.label)
-                .press_group()
-                .focusable(true)
-                .press_on_return()
-                .cursor(Cursor::Pointer)
-                .w_full()
-                .on_press(move |s: &mut S, tx: &mut Tx| handler(s, idx, tx))
-                .child(face),
-            skin,
-            ctx.scale_factor,
-        );
-        inner = inner.child(btn);
+                );
+            if ctx.allow_hover_lift() {
+                face = face.group_fill(hover_fill);
+            }
+            let bordered = apply_inset_border(face, b.strong, c.border_strong, ctx.scale_factor);
+            let wrapped = pressable_surface_native(
+                skin,
+                ctx,
+                PressConfig::new(item.key)
+                    .label(item.label)
+                    .tier(tier)
+                    .polarity(polarity),
+                bordered,
+                move |s: &mut S, tx: &mut Tx| handler(s, idx, tx),
+            );
+            apply_focus_ring(wrapped.w_full(), skin, ctx.scale_factor)
+        } else {
+            // Per v3.2 spec (`foundations/elevation-and-layers.md`): docked nav frame is flat
+            // (`2.5dp` seam border) and active nav item sits flush (`Tier 0`, matching latched Tabs).
+            let (fill, fg, border_c) = if item.active {
+                (c.accent_primary, c.text_on_accent, c.border_strong)
+            } else {
+                (nav_bg, c.text_primary, c.border_subtle)
+            };
+            let face = apply_inset_border(
+                row()
+                    .group_press()
+                    .press_offset(1.5, 1.5)
+                    .w_full()
+                    .min_h(ctx.min_hit_target_dp().max(40.0))
+                    .px(sp.s3)
+                    .gap(sp.s3)
+                    .center_y()
+                    .fill(fill)
+                    .hover(if item.active {
+                        tonal_hover_accent(skin)
+                    } else {
+                        tonal_hover_surface(skin)
+                    })
+                    .press_fill(if item.active {
+                        tonal_hover_accent(skin)
+                    } else {
+                        c.surface_subtle
+                    })
+                    .child(item.render_icon(fg, t, ctx.scale_factor))
+                    .child(
+                        el().grow(1.0).min_w(0.0).clip_x().child(
+                            text(item.label)
+                                .single_line()
+                                .font(t.label_md.to_text_style())
+                                .color(fg),
+                        ),
+                    ),
+                if item.active { b.strong } else { b.thin },
+                border_c,
+                ctx.scale_factor,
+            );
+            apply_focus_ring(
+                el().key(item.key)
+                    .role("button")
+                    .label(item.label)
+                    .press_group()
+                    .focusable(true)
+                    .press_on_return()
+                    .cursor(Cursor::Pointer)
+                    .w_full()
+                    .on_press(move |s: &mut S, tx: &mut Tx| handler(s, idx, tx))
+                    .child(face),
+                skin,
+                ctx.scale_factor,
+            )
+        };
+        list_container = list_container.child(btn);
     }
+    inner = inner.child(
+        el().key("nav-sidebar-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(list_container),
+    );
 
     let seam = apply_inset_border_sides(
         el().key("nav-sidebar-seam")
@@ -409,18 +545,25 @@ fn build_rail<S: 'static>(
     let visible_w = (RAIL_WIDTH_DP * vis).max(0.0);
 
     let nav_bg = nav_chrome_fill(skin);
+    let is_tactile = cfg.nav_item_style == NavItemStyle::Tactile;
+    let item_gap = if is_tactile { 10.0 } else { sp.s2 };
+    let unified_header = cfg.header_height_dp.filter(|h| h.is_finite() && *h > 0.0);
+
     let mut inner = col()
         .key("nav-rail-inner")
         .w(RAIL_WIDTH_DP)
         .h_full()
-        .pt(sp.s4 + ctx.safe_area.top)
-        .pb(sp.s4 + ctx.safe_area.bottom)
         .items_center()
-        .gap(sp.s2)
         .fill(nav_bg);
+    if unified_header.is_none() {
+        inner = inner
+            .pt(sp.s4 + ctx.safe_area.top)
+            .pb(sp.s4 + ctx.safe_area.bottom)
+            .gap(item_gap);
+    }
 
-    if let Some(toggle_cb) = on_toggle_collapse {
-        let expand_btn = apply_focus_ring(
+    let expand_btn = on_toggle_collapse.map(|toggle_cb| {
+        apply_focus_ring(
             el().key("nav-expand-btn")
                 .role("button")
                 .label("Expand sidebar")
@@ -448,50 +591,153 @@ fn build_rail<S: 'static>(
                 )),
             skin,
             ctx.scale_factor,
-        );
-        inner = inner.child(expand_btn);
+        )
+    });
+
+    if let Some(hh) = unified_header {
+        let mut header_band = el()
+            .key("nav-rail-brand")
+            .w_full()
+            .h(hh + ctx.safe_area.top)
+            .pt(ctx.safe_area.top)
+            .center();
+        if let Some(btn) = expand_btn {
+            header_band = header_band.child(btn);
+        } else if let Some(initial) = cfg.title.and_then(|s| s.chars().next()) {
+            let mark = apply_inset_border(
+                el().size(36.0, 36.0)
+                    .center()
+                    .fill(c.accent_primary)
+                    .child(
+                        text(initial.to_string())
+                            .font(t.heading_2.to_text_style())
+                            .color(c.text_on_accent),
+                    ),
+                b.standard,
+                c.border_strong,
+                ctx.scale_factor,
+            );
+            header_band = header_band.child(mark);
+        }
+        inner = inner.child(apply_inset_border_sides(
+            header_band,
+            [0.0, 0.0, b.strong, 0.0],
+            c.border_strong,
+            ctx.scale_factor,
+        ));
+    } else if let Some(btn) = expand_btn {
+        inner = inner.child(btn);
     }
+
+    let tactile_bottom = if is_tactile { 6.0 } else { 0.0 };
+    let mut rail_items = if unified_header.is_some() {
+        col()
+            .w_full()
+            .pt(sp.s3)
+            .pb(sp.s4 + ctx.safe_area.bottom + tactile_bottom)
+            .items_center()
+            .gap(item_gap)
+    } else {
+        col()
+            .w_full()
+            .pb(tactile_bottom)
+            .items_center()
+            .gap(item_gap)
+    };
 
     for (idx, item) in cfg.items.iter().enumerate() {
         let handler = on_select.clone();
-        let (fill, fg, border_c) = if item.active {
-            (c.accent_primary, c.text_on_accent, c.border_strong)
-        } else {
-            (nav_bg, c.text_primary, c.border_subtle)
-        };
-        let face = apply_inset_border(
-            el().group_press()
-                .press_offset(1.5, 1.5)
+        let btn = if is_tactile {
+            let (fill, fg, hover_fill, press_fill, tier, polarity) = if item.active {
+                (
+                    c.accent_primary,
+                    c.text_on_accent,
+                    tonal_hover_accent(skin),
+                    tonal_hover_accent(skin),
+                    ElevationTier::Tier0,
+                    ShadowPolarity::Accent,
+                )
+            } else {
+                (
+                    c.surface_card,
+                    c.text_primary,
+                    tonal_hover_surface(skin),
+                    c.surface_subtle,
+                    ElevationTier::Tier1,
+                    ShadowPolarity::Neutral,
+                )
+            };
+            let mut face = el()
                 .size(44.0, 44.0)
                 .center()
                 .fill(fill)
-                .hover(if item.active {
-                    tonal_hover_accent(skin)
-                } else {
-                    tonal_hover_surface(skin)
-                })
-                .child(item.render_icon(fg, t, ctx.scale_factor)),
-            if item.active { b.strong } else { b.thin },
-            border_c,
-            ctx.scale_factor,
-        );
-        let btn = apply_focus_ring(
-            el().key(item.key)
-                .role("button")
-                .label(item.label)
-                .help(item.label)
-                .help_side(Side::Right)
-                .press_group()
-                .focusable(true)
-                .press_on_return()
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut S, tx: &mut Tx| handler(s, idx, tx))
-                .child(face),
-            skin,
-            ctx.scale_factor,
-        );
-        inner = inner.child(btn);
+                .press_fill(press_fill)
+                .child(item.render_icon(fg, t, ctx.scale_factor));
+            if ctx.allow_hover_lift() {
+                face = face.group_fill(hover_fill);
+            }
+            let bordered = apply_inset_border(face, b.strong, c.border_strong, ctx.scale_factor);
+            let wrapped = pressable_surface_native(
+                skin,
+                ctx,
+                PressConfig::new(item.key)
+                    .label(item.label)
+                    .tier(tier)
+                    .polarity(polarity),
+                bordered,
+                move |s: &mut S, tx: &mut Tx| handler(s, idx, tx),
+            )
+            .help(item.label)
+            .help_side(Side::Right);
+            apply_focus_ring(wrapped, skin, ctx.scale_factor)
+        } else {
+            let (fill, fg, border_c) = if item.active {
+                (c.accent_primary, c.text_on_accent, c.border_strong)
+            } else {
+                (nav_bg, c.text_primary, c.border_subtle)
+            };
+            let face = apply_inset_border(
+                el().group_press()
+                    .press_offset(1.5, 1.5)
+                    .size(44.0, 44.0)
+                    .center()
+                    .fill(fill)
+                    .hover(if item.active {
+                        tonal_hover_accent(skin)
+                    } else {
+                        tonal_hover_surface(skin)
+                    })
+                    .child(item.render_icon(fg, t, ctx.scale_factor)),
+                if item.active { b.strong } else { b.thin },
+                border_c,
+                ctx.scale_factor,
+            );
+            apply_focus_ring(
+                el().key(item.key)
+                    .role("button")
+                    .label(item.label)
+                    .help(item.label)
+                    .help_side(Side::Right)
+                    .press_group()
+                    .focusable(true)
+                    .press_on_return()
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut S, tx: &mut Tx| handler(s, idx, tx))
+                    .child(face),
+                skin,
+                ctx.scale_factor,
+            )
+        };
+        rail_items = rail_items.child(btn);
     }
+    inner = inner.child(
+        el().key("nav-rail-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(rail_items),
+    );
 
     let seam = apply_inset_border_sides(
         el().key("nav-rail-seam")
@@ -629,17 +875,24 @@ pub fn app_shell_full<S: 'static>(
     // resets the scroll container automatically without app-level wiring.
     let content_key = cfg.content_key;
     let right_pad = scroll_right_clearance_dp(gutter) + ctx.safe_area.right;
-    let keyed_content = col()
+    let content_safe_top = if cfg.top_bar.is_some() {
+        0.0
+    } else {
+        ctx.safe_area.top
+    };
+    let mut keyed_content = col()
         .key(cfg.route_key)
         .w_full()
-        .pt(gutter + ctx.safe_area.top)
+        .pt(gutter + content_safe_top)
         .pl(gutter)
         .pr(right_pad)
-        .pb(gutter)
-        .on_mount(move |_s: &mut S, tx: &mut Tx| {
+        .pb(gutter);
+    if cfg.reset_scroll_on_mount {
+        keyed_content = keyed_content.on_mount(move |_s: &mut S, tx: &mut Tx| {
             tx.scroll_to_y(content_key, 0.0);
-        })
-        .child(content);
+        });
+    }
+    keyed_content = keyed_content.child(content);
 
     let route_slot = col()
         .key("app-shell-route-slot")
