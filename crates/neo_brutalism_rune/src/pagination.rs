@@ -101,6 +101,7 @@ impl<'a> PaginationConfig<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn page_btn<S: 'static>(
     skin: &dyn Skin,
     ctx: ThemeContext,

@@ -70,6 +70,7 @@ pub fn modal_centered_origin(
 
 /// `#12 Modal` — Centered `Tier 4` dialog (`8dp` hard shadow) over the procedural WGSL
 /// `Halftone` GPU scrim; closes on `Escape` or scrim click. Scrollable body fits short viewports.
+#[allow(clippy::too_many_arguments)]
 pub fn modal<S: 'static>(
     skin: &dyn Skin,
     ctx: ThemeContext,
@@ -267,7 +268,7 @@ pub fn lightbox_with_return<S: 'static>(
             .press_group()
             .focusable(true)
             .press_on_return()
-            .pin(None, Some(8.0), None, Some(8.0))
+            .pin(None, Some(8.0), Some(8.0), None)
             .min_w(ctx.min_hit_target_dp().max(32.0))
             .min_h(ctx.min_hit_target_dp().max(32.0))
             .center()
@@ -290,7 +291,11 @@ pub fn lightbox_with_return<S: 'static>(
     );
 
     let panel_border = apply_inset_border(
-        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert(),
+        el().key(format!("{key}-border"))
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .inert(),
         b.strong,
         c.border_strong,
         ctx.scale_factor,
@@ -302,8 +307,8 @@ pub fn lightbox_with_return<S: 'static>(
         .clip_y()
         .fill(c.surface_card)
         .child(media)
-        .child(close_el)
-        .child(panel_border);
+        .child(panel_border)
+        .child(close_el);
 
     let dialog = with_directional_shadow_gutter(
         elevated_surface(
@@ -550,10 +555,10 @@ pub fn is_alt_shortcut(ev: &KeyEvent, key_base: Option<char>, ch: char) -> bool 
     match &ev.key {
         Key::Text(s) => {
             let mut chars = s.chars();
-            if let (Some(c), None) = (chars.next(), chars.next()) {
-                if c.eq_ignore_ascii_case(&ch) {
-                    return true;
-                }
+            if let (Some(c), None) = (chars.next(), chars.next())
+                && c.eq_ignore_ascii_case(&ch)
+            {
+                return true;
             }
             key_base.is_some_and(|b| b.eq_ignore_ascii_case(&ch))
         }

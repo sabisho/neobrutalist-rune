@@ -291,6 +291,7 @@ fn format_bar_tick(tick: f32) -> String {
 
 /// `#29 BarChart` — Zero-gradient, pixel-snapped bordered bar chart with GPU `Hatch`/`CrossHatch`
 /// projected & secondary fills and interactive hover datum `Tooltip`.
+#[allow(clippy::too_many_arguments)]
 pub fn bar_chart<S: 'static>(
     skin: &dyn Skin,
     ctx: ThemeContext,
@@ -746,6 +747,7 @@ pub fn compute_heatmap_stats(cells: &[HeatmapCell<'_>]) -> HeatmapStats {
 /// `#30 ActivityHeatmap` — 5-level discrete square calendar matrix (`14dp` cells, `4dp` gap),
 /// summary footer + `Less [0][1][2][3][4] More` legend, hover datum tooltip, and horizontal
 /// scroll on `Medium`/`Compact`.
+#[allow(clippy::too_many_arguments)]
 pub fn activity_heatmap<S: 'static>(
     skin: &dyn Skin,
     ctx: ThemeContext,
@@ -1032,6 +1034,7 @@ pub fn sort_row_indices<T, K: Ord>(
 /// `#31 DataTable` — Bordered `Tier 2` sortable table with sticky header style, right-aligned
 /// tabular numerals, `4dp` left accent bar on hover/selected rows, built-in `Pagination` footer,
 /// and automatic **card-stack reflow** on `Compact` viewports.
+#[allow(clippy::too_many_arguments)]
 pub fn data_table<S: 'static>(
     skin: &dyn Skin,
     ctx: ThemeContext,

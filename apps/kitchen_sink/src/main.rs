@@ -452,9 +452,11 @@ mod tests {
 
     #[test]
     fn modal_and_command_palette_render_cleanly() {
-        let mut s = State::default();
-        s.active_tab = 2;
-        s.modal_open = true;
+        let s = State {
+            active_tab: 2,
+            modal_open: true,
+            ..Default::default()
+        };
         let mut rt = Runtime::new(s, view, (1360.0, 860.0), Env::default());
         rt.frame(0.0);
         assert!(rt.find("ks-modal").is_some());
@@ -637,10 +639,12 @@ mod tests {
 
     #[test]
     fn dropdown_keyboard_highlight_commit_escape_and_tab() {
-        let mut s = State::default();
-        s.active_tab = 1;
-        s.dropdown_selected = 1;
-        s.dropdown_highlighted = 1;
+        let s = State {
+            active_tab: 1,
+            dropdown_selected: 1,
+            dropdown_highlighted: 1,
+            ..Default::default()
+        };
         let mut rt = Runtime::new(s, view, (1360.0, 1400.0), Env::default());
         rt.on_key = Some(on_key);
         rt.frame(0.0);
@@ -707,9 +711,11 @@ mod tests {
 
     #[test]
     fn modal_and_bottom_sheet_trap_focus_and_escape() {
-        let mut s = State::default();
-        s.active_tab = 2;
-        s.modal_open = true;
+        let s = State {
+            active_tab: 2,
+            modal_open: true,
+            ..Default::default()
+        };
         let mut rt = Runtime::new(s, view, (1360.0, 860.0), Env::default());
         rt.frame(0.0);
         let focused_key = |rt: &Runtime<State>| {

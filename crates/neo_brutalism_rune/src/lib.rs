@@ -1292,7 +1292,17 @@ mod tests {
             .iter()
             .find(|e| e.key.as_deref() == Some("nav-rail-scroll"))
             .expect("nav-rail-scroll");
+        let brand = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some("nav-rail-brand"))
+            .expect("nav-rail-brand");
         assert!(rail.rect[3] <= 390.5, "rail height {} exceeds 390", rail.rect[3]);
+        assert!(
+            scroll.rect[1] >= brand.rect[1] + brand.rect[3] - 0.5,
+            "rail scroll y={} overlaps brand bottom={}",
+            scroll.rect[1],
+            brand.rect[1] + brand.rect[3]
+        );
         assert!(scroll.rect[1] + scroll.rect[3] <= 390.5, "scroll container exceeds viewport");
         for i in 0..6 {
             let k = format!("rail-{i}");
@@ -1614,17 +1624,81 @@ mod tests {
         lb_rt.frame(0.0);
         let lb_elems = lb_rt.elements();
         assert!(lb_elems.iter().any(|e| e.key.as_deref() == Some("lb")));
+        let lb_border = lb_elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some("lb-border"))
+            .expect("lb-border")
+            .rect;
         let lb_close = lb_elems
             .into_iter()
             .find(|e| e.key.as_deref() == Some("lb-close"))
             .expect("lb-close")
             .rect;
         assert!(lb_close[1] >= 24.0 - 0.5, "lightbox top margin violated: y={}", lb_close[1]);
+        // Close button must sit in the top-right corner of the lightbox panel, not left-middle.
+        let panel_mid_x = lb_border[0] + lb_border[2] * 0.5;
+        assert!(
+            lb_close[0] > panel_mid_x,
+            "lb-close x={} should be right of panel center {}",
+            lb_close[0],
+            panel_mid_x
+        );
+        assert!(
+            (lb_close[1] - (lb_border[1] + 8.0)).abs() < 1.0,
+            "lb-close y={} should be pinned near panel top {}",
+            lb_close[1],
+            lb_border[1] + 8.0
+        );
+        assert!(
+            ((lb_close[0] + lb_close[2]) - (lb_border[0] + lb_border[2] - 8.0)).abs() < 1.0,
+            "lb-close right={} should be pinned near panel right {}",
+            lb_close[0] + lb_close[2],
+            lb_border[0] + lb_border[2] - 8.0
+        );
+        assert!(lb_border[2] > 100.0 && lb_border[3] > 100.0, "lb-border rect={lb_border:?}");
         let (lx, ly) = lb_rt.find("lb-close").expect("lb-close hit");
         lb_rt.pointer_down(lx, ly);
         lb_rt.pointer_up(lx, ly);
         lb_rt.frame(0.0);
         assert!(!lb_rt.state.open, "lightbox should close on close button press");
         let _ = text("");
+    }
+
+    #[test]
+    fn button_config_supports_custom_vector_icon_el() {
+        use rune::{Cx, Env, Runtime, Shape, col, el};
+        fn v(_: &(), _cx: &mut Cx<()>) -> rune::El {
+            let skin = NeoBrutalismTheme::preset_for_mode(ThemeMode::Light);
+            let ctx = ThemeContext::desktop_default(ThemeMode::Light);
+            let mk_icon = |k: &'static str| {
+                el().key(k).size(14.0, 14.0).shape(
+                    Shape::new()
+                        .stroke(vec![[2.0, 7.0], [12.0, 7.0]], 2.0, skin.colors().text_primary)
+                        .view_box(14.0, 14.0),
+                )
+            };
+            col()
+                .gap(8.0)
+                .child(button(
+                    skin,
+                    ctx,
+                    ButtonConfig::new("vec-icon-btn", "Plus")
+                        .variant(ButtonVariant::Icon)
+                        .icon_el(mk_icon("vec-icon-glyph")),
+                    |_: &mut (), _| {},
+                ))
+                .child(button(
+                    skin,
+                    ctx,
+                    ButtonConfig::new("vec-label-btn", "Add")
+                        .variant(ButtonVariant::Secondary)
+                        .icon_el(mk_icon("vec-label-glyph")),
+                    |_: &mut (), _| {},
+                ))
+        }
+        let mut rt = Runtime::new((), v, (400.0, 200.0), Env::default());
+        rt.frame(0.0);
+        assert!(rt.find("vec-icon-glyph").is_some());
+        assert!(rt.find("vec-label-glyph").is_some());
     }
 }

@@ -519,11 +519,12 @@ pub fn date_picker<S: 'static>(
     let nav_h = if is_compact { 40.0 } else { 32.0 };
     let nav_shadow = snap_dp(tile_shadow, ctx.scale_factor);
 
+    type NavAction<T> = Box<dyn Fn(&mut T, &mut Tx)>;
     let make_nav_btn = |key_s: String,
                         aria: &'static str,
                         face_inner: El,
                         fill: Color,
-                        on_act: Box<dyn Fn(&mut S, &mut Tx)>| {
+                        on_act: NavAction<S>| {
         let face = apply_inset_border(
             face_inner.fill(fill).hover(tonal_hover_surface(skin)),
             b.strong,

@@ -126,6 +126,7 @@ pub fn compute_stacked_fractions(segments: &[ProgressSegment<'_>]) -> Vec<f32> {
 
 /// Variant A: **Solid Chunky** `ProgressBar` (`16dp`/`22dp`, flat fill + `2dp` leading divider +
 /// optional active GPU diagonal `Hatch` overlay that pauses under Reduced Motion).
+#[allow(clippy::too_many_arguments)]
 pub fn progress_bar_solid(
     skin: &dyn Skin,
     ctx: ThemeContext,
@@ -623,6 +624,7 @@ pub fn sticker(
 }
 
 /// `#24 EmptyState` — Centered bordered card with icon, heading, helper text, and primary CTA.
+#[allow(clippy::too_many_arguments)]
 pub fn empty_state<S: 'static>(
     skin: &dyn Skin,
     ctx: ThemeContext,

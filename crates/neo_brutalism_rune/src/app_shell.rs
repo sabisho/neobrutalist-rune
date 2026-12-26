@@ -341,7 +341,15 @@ fn build_sidebar<S: 'static>(
             c.border_strong,
             ctx.scale_factor,
         );
-        inner = inner.child(brand_row);
+        inner = inner.child(
+            apply_inset_border_sides(
+                brand_row,
+                [0.0, 0.0, b.strong, 0.0],
+                c.border_strong,
+                ctx.scale_factor,
+            )
+            .shrink_by(0.0),
+        );
     }
 
     let tactile_bottom = if is_tactile { 6.0 } else { 0.0 };
@@ -477,6 +485,8 @@ fn build_sidebar<S: 'static>(
             .w_full()
             .grow(1.0)
             .min_h(0.0)
+            .shrink()
+            .clip_y()
             .scroll(ScrollSpec { stick_bottom: false })
             .child(list_container),
     );
@@ -619,14 +629,17 @@ fn build_rail<S: 'static>(
             );
             header_band = header_band.child(mark);
         }
-        inner = inner.child(apply_inset_border_sides(
-            header_band,
-            [0.0, 0.0, b.strong, 0.0],
-            c.border_strong,
-            ctx.scale_factor,
-        ));
+        inner = inner.child(
+            apply_inset_border_sides(
+                header_band,
+                [0.0, 0.0, b.strong, 0.0],
+                c.border_strong,
+                ctx.scale_factor,
+            )
+            .shrink_by(0.0),
+        );
     } else if let Some(btn) = expand_btn {
-        inner = inner.child(btn);
+        inner = inner.child(btn.shrink_by(0.0));
     }
 
     let tactile_bottom = if is_tactile { 6.0 } else { 0.0 };
@@ -728,13 +741,15 @@ fn build_rail<S: 'static>(
                 ctx.scale_factor,
             )
         };
-        rail_items = rail_items.child(btn);
+        rail_items = rail_items.child(btn.shrink_by(0.0));
     }
     inner = inner.child(
         el().key("nav-rail-scroll")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
+            .shrink()
+            .clip_y()
             .scroll(ScrollSpec { stick_bottom: false })
             .child(rail_items),
     );

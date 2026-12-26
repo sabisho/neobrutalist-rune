@@ -138,7 +138,6 @@ pub enum ButtonVariant {
 }
 
 /// Configuration for [`button`].
-#[derive(Clone, Copy, Debug)]
 pub struct ButtonConfig<'a> {
     pub key: &'a str,
     pub label: &'a str,
@@ -149,6 +148,25 @@ pub struct ButtonConfig<'a> {
     pub loading: bool,
     pub full_width: bool,
     pub icon: Option<&'a str>,
+    /// Optional custom vector `Shape` / `El` icon rendered instead of `icon` when not loading.
+    pub icon_el: Option<El>,
+}
+
+impl<'a> std::fmt::Debug for ButtonConfig<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ButtonConfig")
+            .field("key", &self.key)
+            .field("label", &self.label)
+            .field("variant", &self.variant)
+            .field("hovered", &self.hovered)
+            .field("pressed", &self.pressed)
+            .field("disabled", &self.disabled)
+            .field("loading", &self.loading)
+            .field("full_width", &self.full_width)
+            .field("icon", &self.icon)
+            .field("has_icon_el", &self.icon_el.is_some())
+            .finish()
+    }
 }
 
 impl<'a> ButtonConfig<'a> {
@@ -163,6 +181,7 @@ impl<'a> ButtonConfig<'a> {
             loading: false,
             full_width: false,
             icon: None,
+            icon_el: None,
         }
     }
 
@@ -205,6 +224,12 @@ impl<'a> ButtonConfig<'a> {
 
     pub const fn icon(mut self, icon: &'a str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Sets a custom vector `Shape` / `El` icon slot (takes precedence over [`Self::icon`]).
+    pub fn icon_el(mut self, icon: El) -> Self {
+        self.icon_el = Some(icon);
         self
     }
 }
@@ -261,20 +286,22 @@ pub fn button_stateful<S: 'static>(
 
     let min_h = ctx.min_hit_target_dp().max(40.0);
     let content = match cfg.variant {
-        ButtonVariant::Icon => el()
-            .size(min_h, min_h)
-            .center()
-            .fill(fill)
-            .child(
-                text(if cfg.loading {
-                    "..."
-                } else {
-                    cfg.icon.unwrap_or(cfg.label)
-                })
-                .single_line()
-                .font(t.mono_md.to_text_style())
-                .color(fg),
-            ),
+        ButtonVariant::Icon => {
+            let icon_content = if cfg.loading {
+                text("...")
+                    .single_line()
+                    .font(t.mono_md.to_text_style())
+                    .color(fg)
+            } else if let Some(icon_el) = cfg.icon_el {
+                icon_el
+            } else {
+                text(cfg.icon.unwrap_or(cfg.label))
+                    .single_line()
+                    .font(t.mono_md.to_text_style())
+                    .color(fg)
+            };
+            el().size(min_h, min_h).center().fill(fill).child(icon_content)
+        }
         _ => {
             let mut r = row()
                 .min_h(min_h)
@@ -295,6 +322,8 @@ pub fn button_stateful<S: 'static>(
                         .font(t.mono_md.to_text_style())
                         .color(fg),
                 );
+            } else if let Some(icon_el) = cfg.icon_el {
+                r = r.child(icon_el);
             } else if let Some(icon) = cfg.icon {
                 r = r.child(
                     text(icon)
@@ -415,30 +444,37 @@ pub fn button<S: 'static>(
     };
 
     let apply_hover_fg = |label_el: El| -> El {
-        if !is_disabled && ctx.allow_hover_lift() {
-            if let Some(hfg) = hover_fg {
-                return label_el.group_color(hfg);
-            }
+        if !is_disabled
+            && ctx.allow_hover_lift()
+            && let Some(hfg) = hover_fg
+        {
+            return label_el.group_color(hfg);
         }
         label_el
     };
 
     let min_h = ctx.min_hit_target_dp().max(40.0);
     let mut inner = match cfg.variant {
-        ButtonVariant::Icon => el()
-            .size(min_h, min_h)
-            .center()
-            .fill(fill)
-            .child(apply_hover_fg(
-                text(if cfg.loading {
-                    "..."
-                } else {
-                    cfg.icon.unwrap_or(cfg.label)
-                })
-                .single_line()
-                .font(t.mono_md.to_text_style())
-                .color(fg),
-            )),
+        ButtonVariant::Icon => {
+            let icon_content = if cfg.loading {
+                apply_hover_fg(
+                    text("...")
+                        .single_line()
+                        .font(t.mono_md.to_text_style())
+                        .color(fg),
+                )
+            } else if let Some(icon_el) = cfg.icon_el {
+                icon_el
+            } else {
+                apply_hover_fg(
+                    text(cfg.icon.unwrap_or(cfg.label))
+                        .single_line()
+                        .font(t.mono_md.to_text_style())
+                        .color(fg),
+                )
+            };
+            el().size(min_h, min_h).center().fill(fill).child(icon_content)
+        }
         _ => {
             let mut r = row()
                 .min_h(min_h)
@@ -455,6 +491,8 @@ pub fn button<S: 'static>(
                         .font(t.mono_md.to_text_style())
                         .color(fg),
                 ));
+            } else if let Some(icon_el) = cfg.icon_el {
+                r = r.child(icon_el);
             } else if let Some(icon) = cfg.icon {
                 r = r.child(apply_hover_fg(
                     text(icon)
@@ -1013,6 +1051,7 @@ pub fn slider_ratio_from_x_with_thumb(pos_x: f32, track_width: f32, thumb_w: f32
 
 /// `#10 Slider` — `8dp` bordered track with `accent.primary` active fill and `20dp × 24dp` square
 /// bordered thumb (`Tier 1` shadow, `Grab`/`Grabbing` cursor, keyboard `ArrowLeft`/`ArrowRight`).
+#[allow(clippy::too_many_arguments)]
 pub fn slider<S: 'static>(
     skin: &dyn Skin,
     ctx: ThemeContext,
